@@ -1,4 +1,4 @@
-export { Zeta, Accounts, AccountHandle } from './client.js';
+export { Zeta, Accounts, AccountHandle, CopyLinks } from './client.js';
 export type { ZetaOptions, RequestOptions, WaitOptions } from './client.js';
 export { ZetaError } from './errors.js';
 export { ZetaSocket } from './ws.js';

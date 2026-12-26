@@ -81,6 +81,19 @@ Every method takes an optional last argument `{ signal }` (an `AbortSignal`).
 | `zeta.accounts.delete(id)` | `void` (terminal stops; positions stay open at the broker) |
 | `zeta.accounts.waitUntilConnected(id, { timeoutMs?, intervalMs?, onStatus?, signal? })` | `Account` once `connected` |
 
+### Copy trading: `zeta.copy`
+
+A link copies every trade of a master account to a follower account. Both accounts stay connected
+while the link is active.
+
+| Method | Returns |
+|---|---|
+| `zeta.copy.create({ sourceAccountId, targetAccountId, sizing, symbols?, symbolMap?, maxVolume?, reverse?, copyStops?, status? })` | `CopyLink`. `sizing` is `{ mode: 'multiplier', value: 0.5 }`, `{ mode: 'fixedLot', value: 0.1 }` or `{ mode: 'balanceRatio' }` |
+| `zeta.copy.list()` / `zeta.copy.get(linkId)` | The links / one link with its open copies |
+| `zeta.copy.update(linkId, { status: 'paused' })` | `CopyLink`. Any setting can be changed; `status: 'active'` starts it again |
+| `zeta.copy.delete(linkId)` | Nothing. Copies already open stay open on the follower |
+| `zeta.copy.events(linkId, { limit? })` | What was copied and what was skipped, newest first |
+
 `zeta.settings()` returns the workspace's idle timeout (`{ sleepAfterMinutes, sleepAfterMinutesMin, sleepAfterMinutesMax, … }`);
 `zeta.updateSettings({ sleepAfterMinutes: 10 })` changes it (`null` = the standard 2 hours).
 

@@ -3,7 +3,7 @@ import { ZetaError } from './errors.js';
 import { DEFAULT_BASE_URL, type FetchLike, HttpClient, type HttpRequest } from './http.js';
 import { type StreamHandle, type StreamOptions, openStream } from './sse.js';
 import type {
-  Account, AccountInfo, AccountRisk, AccountStats, RiskRulesInput, StatsParams, Broker, CandlesParams, CandlesResult, ClosePositionParams, CreateAccountParams, DealsParams, DealsResult,
+  Account, AccountInfo, AccountRisk, AccountStats, RiskRulesInput, StatsParams, Broker, CopyEvent, CopyLink, CreateCopyLinkParams, UpdateCopyLinkParams, CandlesParams, CandlesResult, ClosePositionParams, CreateAccountParams, DealsParams, DealsResult,
   ListAccountsParams, Me, ModifyOrderParams, ModifyPositionParams, Order, Page, PendingOrder, PlaceOrderParams, Position, Quote,
   Settings, Snapshot, SymbolSpec, TradeOptions, UpdateAccountParams, UpdateCredentialsParams, UpdateSettingsParams, Usage, UsageParams,
 } from './types.js';
@@ -55,6 +55,8 @@ const enc = encodeURIComponent;
  */
 export class Zeta {
   readonly accounts: Accounts;
+  /** Copy trading: link a master account to follower accounts and Zeta copies every trade. */
+  readonly copy: CopyLinks;
   /** @internal */
   readonly http: HttpClient;
   private readonly baseUrl: string;
@@ -74,6 +76,7 @@ export class Zeta {
       retryMaxMs: opts.retryMaxMs ?? 8_000,
     });
     this.accounts = new Accounts(this.http);
+    this.copy = new CopyLinks(this.http);
   }
 
   /** A handle for one account's data, trading and stream. No request is made. */
@@ -109,6 +112,44 @@ export class Zeta {
   /** Opens a WebSocket: one connection for many accounts' live data and trading. */
   ws(opts: ZetaSocketOptions = {}): ZetaSocket {
     return new ZetaSocket(this.http.config.apiKey, this.baseUrl, opts);
+  }
+}
+
+/**
+ * Copy links (`zeta.copy`). A link copies every trade of a master account to a follower account:
+ * the open, partial closes, the close and stop changes. Both accounts stay connected while the
+ * link is active. One master can have many followers, one link each.
+ */
+export class CopyLinks {
+  constructor(private readonly http: HttpClient) {}
+
+  /** Links a master to a follower. Positions the master already holds are not copied. */
+  async create(params: CreateCopyLinkParams, opts: RequestOptions = {}): Promise<CopyLink> {
+    return (await this.http.request<CopyLink>({ method: 'POST', path: '/v1/copy/links', body: params, retry: 'never', signal: opts.signal })).data;
+  }
+
+  async list(opts: RequestOptions = {}): Promise<CopyLink[]> {
+    return (await get<{ data: CopyLink[] }>(this.http, '/v1/copy/links', opts)).data;
+  }
+
+  /** The link, with `positions`: the copies open now. */
+  get(id: string, opts: RequestOptions = {}): Promise<CopyLink> {
+    return get<CopyLink>(this.http, `/v1/copy/links/${enc(id)}`, opts);
+  }
+
+  /** Changes settings; `{ status: 'paused' }` pauses, `{ status: 'active' }` starts it again. */
+  async update(id: string, params: UpdateCopyLinkParams, opts: RequestOptions = {}): Promise<CopyLink> {
+    return (await this.http.request<CopyLink>({ method: 'PATCH', path: `/v1/copy/links/${enc(id)}`, body: params, retry: 'never', signal: opts.signal })).data;
+  }
+
+  /** Ends the copying. Positions already copied stay open on the follower. */
+  async delete(id: string, opts: RequestOptions = {}): Promise<void> {
+    await this.http.request<void>({ method: 'DELETE', path: `/v1/copy/links/${enc(id)}`, retry: 'never', signal: opts.signal });
+  }
+
+  /** What was copied and what was skipped, newest first (limit 1-200, default 50). */
+  async events(id: string, params: { limit?: number } = {}, opts: RequestOptions = {}): Promise<CopyEvent[]> {
+    return (await get<{ data: CopyEvent[] }>(this.http, `/v1/copy/links/${enc(id)}/events${query({ limit: params.limit })}`, opts)).data;
   }
 }
 

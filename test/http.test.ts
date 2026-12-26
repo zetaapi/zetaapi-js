@@ -63,6 +63,25 @@ describe('requests', () => {
     expect(calls[4]!.url).toMatch(/\/stats\?from=2026-12-01T00%3A00%3A00.000Z$/);
   });
 
+  it('copy links: create, list, read, change, events, delete', async () => {
+    const link = { id: 'L1', sourceAccountId: 'A', targetAccountId: 'B', status: 'active' };
+    const { zeta, calls } = client([
+      { status: 201, body: link }, { status: 200, body: { data: [link] } }, { status: 200, body: { ...link, positions: [] } },
+      { status: 200, body: { ...link, status: 'paused' } }, { status: 200, body: { data: [{ id: 'E1', type: 'opened' }] } }, { status: 204 },
+    ]);
+    const params = { sourceAccountId: 'A', targetAccountId: 'B', sizing: { mode: 'multiplier' as const, value: 0.5 }, symbolMap: { XAUUSD: 'GOLD' } };
+    expect((await zeta.copy.create(params)).id).toBe('L1');
+    expect([calls[0]!.method, calls[0]!.url, calls[0]!.body]).toEqual(['POST', 'https://api.test/v1/copy/links', params]);
+    expect(await zeta.copy.list()).toHaveLength(1);
+    expect((await zeta.copy.get('L1')).positions).toEqual([]);
+    expect((await zeta.copy.update('L1', { status: 'paused' })).status).toBe('paused');
+    expect([calls[3]!.method, calls[3]!.url, calls[3]!.body]).toEqual(['PATCH', 'https://api.test/v1/copy/links/L1', { status: 'paused' }]);
+    expect((await zeta.copy.events('L1', { limit: 5 }))[0]!.type).toBe('opened');
+    expect(calls[4]!.url).toBe('https://api.test/v1/copy/links/L1/events?limit=5');
+    await zeta.copy.delete('L1');
+    expect([calls[5]!.method, calls[5]!.url]).toEqual(['DELETE', 'https://api.test/v1/copy/links/L1']);
+  });
+
   it('risk rules: read, set, reset, remove', async () => {
     const risk = { accountId: ACC, rules: { action: 'close_all' }, state: { breached: false, dailyLoss: { remaining: 3750 } } };
     const { zeta, calls } = client([{ status: 200, body: risk }, { status: 200, body: risk }, { status: 200, body: risk }, { status: 204 }]);

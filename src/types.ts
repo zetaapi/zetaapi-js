@@ -33,6 +33,83 @@ export interface Account {
   updatedAt: string;
 }
 
+/** How a copied order is sized. `value` is optional for `balanceRatio` (default 1). */
+export interface CopySizing {
+  mode: 'multiplier' | 'fixedLot' | 'balanceRatio';
+  value?: number;
+}
+
+export interface CopyLinkOptions {
+  /** Copy only these symbols (the master's names). null = every symbol. */
+  symbols?: string[] | null;
+  /** The master's symbol name -> the follower's, for names that differ: `{ XAUUSD: 'GOLD' }`. */
+  symbolMap?: Record<string, string> | null;
+  /** The largest copied order, in lots. */
+  maxVolume?: number | null;
+  /** Open the opposite side; stop loss and take profit swap places. */
+  reverse?: boolean;
+  /** Copy stop loss and take profit and every later change (default true). */
+  copyStops?: boolean;
+  status?: 'active' | 'paused';
+}
+
+export interface CreateCopyLinkParams extends CopyLinkOptions {
+  /** The master: the account whose trades are copied. */
+  sourceAccountId: string;
+  /** The follower: the account the trades are copied to. */
+  targetAccountId: string;
+  sizing: CopySizing;
+}
+
+export interface UpdateCopyLinkParams extends CopyLinkOptions {
+  sizing?: CopySizing;
+}
+
+export interface CopiedPosition {
+  sourceTicket: number;
+  targetTicket: number | null;
+  symbol: string;
+  targetSymbol: string | null;
+  volume: number | null;
+  status: 'opening' | 'open' | 'reducing' | 'closing';
+}
+
+/** A master account copied to a follower account (`/v1/copy/links`). */
+export interface CopyLink {
+  id: string;
+  sourceAccountId: string;
+  targetAccountId: string;
+  sizing: { mode: CopySizing['mode']; value: number };
+  symbols: string[] | null;
+  symbolMap: Record<string, string> | null;
+  maxVolume: number | null;
+  reverse: boolean;
+  copyStops: boolean;
+  /** `stopped`: Zeta stopped the link; `statusReason` says why. Set `active` to start it again. */
+  status: 'active' | 'paused' | 'stopped';
+  statusReason: string | null;
+  createdAt: string;
+  /** Only from `copy.get(id)`: the copies open now. */
+  positions?: CopiedPosition[];
+}
+
+/** One copied action or skip. Also the `data` of a `copy` stream event. */
+export interface CopyEvent {
+  id: string;
+  linkId: string;
+  type: 'opened' | 'partially_closed' | 'closed' | 'modified' | 'skipped' | 'failed' | 'stopped';
+  sourceTicket: number | null;
+  targetTicket: number | null;
+  symbol: string | null;
+  /** Lots on the follower. */
+  volume: number | null;
+  /** Why it was skipped, failed or stopped. */
+  reason: string | null;
+  /** The order on the follower account. */
+  orderId: string | null;
+  at: string;
+}
+
 /** Workspace settings (`GET /v1/settings`). */
 export interface Settings {
   /** Minutes without a data or trading request before an account sleeps; null = never by itself. */
