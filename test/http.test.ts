@@ -63,6 +63,21 @@ describe('requests', () => {
     expect(calls[4]!.url).toMatch(/\/stats\?from=2026-12-01T00%3A00%3A00.000Z$/);
   });
 
+  it('risk rules: read, set, reset, remove', async () => {
+    const risk = { accountId: ACC, rules: { action: 'close_all' }, state: { breached: false, dailyLoss: { remaining: 3750 } } };
+    const { zeta, calls } = client([{ status: 200, body: risk }, { status: 200, body: risk }, { status: 200, body: risk }, { status: 204 }]);
+    const acc = zeta.account(ACC);
+    expect((await acc.risk()).state?.dailyLoss?.remaining).toBe(3750);
+    expect([calls[0]!.method, calls[0]!.url]).toEqual(['GET', `https://api.test/v1/accounts/${ACC}/risk`]);
+    await acc.setRisk({ dailyLoss: { percent: 5 }, maxDrawdown: { amount: 4000, mode: 'trailing' }, action: 'close_all' });
+    expect([calls[1]!.method, calls[1]!.url]).toEqual(['PUT', `https://api.test/v1/accounts/${ACC}/risk`]);
+    expect(calls[1]!.body).toEqual({ dailyLoss: { percent: 5 }, maxDrawdown: { amount: 4000, mode: 'trailing' }, action: 'close_all' });
+    expect((await acc.resetRisk()).accountId).toBe(ACC);
+    expect([calls[2]!.method, calls[2]!.url]).toEqual(['POST', `https://api.test/v1/accounts/${ACC}/risk/reset`]);
+    expect(await acc.deleteRisk()).toBeUndefined();
+    expect([calls[3]!.method, calls[3]!.url]).toEqual(['DELETE', `https://api.test/v1/accounts/${ACC}/risk`]);
+  });
+
   it('sleep, the account\'s idle timeout and workspace settings', async () => {
     const { zeta, calls } = client([
       { status: 200, body: { id: ACC, status: 'sleeping', statusReason: 'manual' } }, { status: 200, body: { id: ACC, sleepAfterMinutes: 5 } }, { status: 200, body: { id: ACC, sleepAfterMinutes: null } },

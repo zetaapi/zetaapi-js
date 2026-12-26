@@ -3,7 +3,7 @@ import { ZetaError } from './errors.js';
 import { DEFAULT_BASE_URL, type FetchLike, HttpClient, type HttpRequest } from './http.js';
 import { type StreamHandle, type StreamOptions, openStream } from './sse.js';
 import type {
-  Account, AccountInfo, AccountStats, StatsParams, Broker, CandlesParams, CandlesResult, ClosePositionParams, CreateAccountParams, DealsParams, DealsResult,
+  Account, AccountInfo, AccountRisk, AccountStats, RiskRulesInput, StatsParams, Broker, CandlesParams, CandlesResult, ClosePositionParams, CreateAccountParams, DealsParams, DealsResult,
   ListAccountsParams, Me, ModifyOrderParams, ModifyPositionParams, Order, Page, PendingOrder, PlaceOrderParams, Position, Quote,
   Settings, Snapshot, SymbolSpec, TradeOptions, UpdateAccountParams, UpdateCredentialsParams, UpdateSettingsParams, Usage, UsageParams,
 } from './types.js';
@@ -246,6 +246,32 @@ export class AccountHandle {
   /** Trading statistics for a period (default: the last 30 days): profit, win rate, profit factor, drawdown, growth, per symbol and per day. */
   stats(params: StatsParams = {}, opts: RequestOptions = {}): Promise<AccountStats> {
     return get(this.http, `${this.base}/stats${query({ from: iso(params.from), to: iso(params.to) })}`, opts);
+  }
+
+  /** The account's risk rules and how close it is to each limit (`rules` and `state` are null when none are set). */
+  risk(opts: RequestOptions = {}): Promise<AccountRisk> {
+    return get(this.http, `${this.base}/risk`, opts);
+  }
+
+  /**
+   * Sets or replaces the rules Zeta API checks on every account update: a daily loss limit, a
+   * maximum drawdown and a profit target, each as `{ percent }` (of the starting balance) or
+   * `{ amount }`. With `action: 'close_all'` a breach closes every position, cancels pending
+   * orders and refuses new orders (`risk_limit_breached`) until the trading day ends or `resetRisk()`.
+   * An account with rules stays connected, and connected time is billed.
+   */
+  async setRisk(rules: RiskRulesInput, opts: RequestOptions = {}): Promise<AccountRisk> {
+    return (await this.http.request<AccountRisk>({ method: 'PUT', path: `${this.base}/risk`, body: rules, retry: 'safe', signal: opts.signal })).data;
+  }
+
+  /** Removes the rules (this also ends a breach). Nothing changes at the broker. */
+  async deleteRisk(opts: RequestOptions = {}): Promise<void> {
+    await this.http.request<void>({ method: 'DELETE', path: `${this.base}/risk`, retry: 'safe', signal: opts.signal });
+  }
+
+  /** Ends a breach and starts measuring again from the account as it is now. */
+  async resetRisk(opts: RequestOptions = {}): Promise<AccountRisk> {
+    return (await this.http.request<AccountRisk>({ method: 'POST', path: `${this.base}/risk/reset`, body: {}, retry: 'never', signal: opts.signal })).data;
   }
 
   /** Price history bars, oldest first. */

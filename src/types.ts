@@ -250,6 +250,96 @@ export interface DealsResult {
   truncated: boolean;
 }
 
+/** A limit: `percent` of the starting balance, or `amount` in the account currency. Give one. */
+export interface RiskLimit {
+  percent?: number;
+  amount?: number;
+}
+
+export type RiskAction = 'notify' | 'close_all';
+
+/** The risk rules as stored (defaults filled in). */
+export interface RiskRules {
+  /** `reference`: what the day's loss is measured from, the balance or the equity when the day began, or the higher of the two. */
+  dailyLoss: (RiskLimit & { reference: 'balance' | 'equity' | 'higher' }) | null;
+  /** `mode`: fixed = below the starting balance; trailing = below the highest equity seen. */
+  maxDrawdown: (RiskLimit & { mode: 'fixed' | 'trailing' }) | null;
+  profitTarget: RiskLimit | null;
+  /** null = the balance when the rules were first checked. */
+  startingBalance: number | null;
+  /** The hour (0-23) the trading day begins, in `timeZone`. */
+  dayStartsAt: number;
+  timeZone: string;
+  /** close_all: close every position, cancel pending orders and refuse new orders until the day ends or `resetRisk()`. */
+  action: RiskAction;
+}
+
+/** What `setRisk` takes: at least one of `dailyLoss`, `maxDrawdown`, `profitTarget`. Defaults: reference balance, mode fixed, day from 0:00 UTC, action notify. */
+export interface RiskRulesInput {
+  dailyLoss?: (RiskLimit & { reference?: 'balance' | 'equity' | 'higher' }) | null;
+  maxDrawdown?: (RiskLimit & { mode?: 'fixed' | 'trailing' }) | null;
+  profitTarget?: RiskLimit | null;
+  startingBalance?: number | null;
+  dayStartsAt?: number;
+  timeZone?: string;
+  action?: RiskAction;
+}
+
+/** One limit: its size, how much is used and left, and the equity level that breaches it. */
+export interface RiskMeter {
+  limit: number;
+  current: number;
+  remaining: number;
+  usedPercent: number;
+  level: number;
+}
+
+export interface RiskState {
+  /** The last check; null before the first. */
+  asOf: string | null;
+  /** true while the account is connected and its rules are being checked. */
+  watching: boolean;
+  currency: string | null;
+  balance: number | null;
+  equity: number | null;
+  startingBalance: number | null;
+  highestEquity: number | null;
+  day: { startedAt: string; endsAt: string; startBalance: number; startEquity: number } | null;
+  dailyLoss: RiskMeter | null;
+  maxDrawdown: RiskMeter | null;
+  profitTarget: { target: number; current: number; remaining: number; level: number; reached: boolean; reachedAt: string | null } | null;
+  /** Deposits minus withdrawals since tracking began. They are not counted as profit or loss. */
+  deposits: number;
+  breached: boolean;
+  /** `until`: when a daily breach ends (the next trading day); null for a maximum drawdown breach. */
+  breach: {
+    rule: 'daily_loss' | 'max_drawdown'; at: string; equity: number; balance: number; limit: number; level: number;
+    action: RiskAction; until: string | null;
+  } | null;
+  /** true while new orders are refused (a close_all breach). */
+  tradingBlocked: boolean;
+  trackingSince: string;
+}
+
+/** The risk rules of an account and how close it is to each limit. `rules` and `state` are null when no rules are set. */
+export interface AccountRisk {
+  accountId: string;
+  rules: RiskRules | null;
+  state: RiskState | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/** A `risk` stream event. */
+export type RiskEvent =
+  | { event: 'breach'; rule: 'daily_loss' | 'max_drawdown'; at: string; action: RiskAction; equity: number; limit: number; level: number; state: RiskState }
+  | { event: 'target_reached'; at: string; equity: number; level: number; state: RiskState }
+  | { event: 'reset'; reason: 'day' | 'manual' | 'rules_changed'; at: string; state: RiskState }
+  | {
+      event: 'closed'; at: string; rule: string; sweep: number; closed: number; cancelled: number; failed: number;
+      orders: { action: 'close' | 'cancel_order'; ticket: number; orderId?: string; status: string; error?: string }[]; state: RiskState;
+    };
+
 export interface StatsParams {
   /** Default: 30 days before `to`; at most 366 days back. */
   from?: Date | string;
@@ -457,6 +547,7 @@ export interface StreamEventMap {
   orders: SnapshotEvent<PendingOrder[]>;
   tick: Tick;
   subscribed: SubscribedEvent;
+  risk: RiskEvent;
 }
 
 export type StreamEventName = keyof StreamEventMap;

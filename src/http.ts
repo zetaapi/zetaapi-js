@@ -3,7 +3,7 @@ import { backoff, isNode, sleep } from './util.js';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-export const SDK_VERSION = '0.1.3';
+export const SDK_VERSION = '0.1.4';
 export const DEFAULT_BASE_URL = 'https://zetaapi.cloud';
 
 export interface HttpConfig {
@@ -26,7 +26,7 @@ export interface HttpConfig {
 export type RetryMode = 'safe' | 'idempotent' | 'never';
 
 export interface HttpRequest {
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   path: string;
   body?: unknown;
   idempotencyKey?: string;

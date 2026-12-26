@@ -290,7 +290,7 @@ export class ZetaSocket {
     this.emit(type, msg.data, accountId);
     const h = this.subs.get(accountId)?.handlers;
     if (h) {
-      const key = ({ tick: 'onTick', account: 'onAccount', positions: 'onPositions', orders: 'onOrders', status: 'onStatus', subscribed: 'onSubscribed' } as const)[type];
+      const key = ({ tick: 'onTick', account: 'onAccount', positions: 'onPositions', orders: 'onOrders', status: 'onStatus', subscribed: 'onSubscribed', risk: 'onRisk' } as const)[type];
       try {
         if (key) (h[key] as ((d: unknown) => void) | undefined)?.(msg.data);
         h.onEvent?.(type, msg.data);

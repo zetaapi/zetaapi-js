@@ -76,6 +76,8 @@ export interface StreamHandlers {
   onOrders?: (e: StreamEventMap['orders']) => void;
   onStatus?: (e: StreamEventMap['status']) => void;
   onSubscribed?: (e: StreamEventMap['subscribed']) => void;
+  /** A risk rule was breached, a target reached, positions closed, or the rules re-armed. */
+  onRisk?: (e: StreamEventMap['risk']) => void;
   /** Every event, including ones this SDK version does not know yet. */
   onEvent?: (name: string, data: unknown) => void;
   /** The stream is connected (again). The first events bring you up to date. */
@@ -103,7 +105,7 @@ export interface StreamHandle {
 
 const FATAL = new Set([400, 401, 403, 404]);
 const HANDLERS: Record<StreamEventName, keyof StreamHandlers> = {
-  tick: 'onTick', account: 'onAccount', positions: 'onPositions', orders: 'onOrders', status: 'onStatus', subscribed: 'onSubscribed',
+  tick: 'onTick', account: 'onAccount', positions: 'onPositions', orders: 'onOrders', status: 'onStatus', subscribed: 'onSubscribed', risk: 'onRisk',
 };
 
 /** Opens `GET /v1/accounts/{id}/stream` and keeps it open: reconnects with backoff until closed. */

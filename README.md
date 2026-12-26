@@ -113,6 +113,9 @@ It throws `ZetaError` with code `auth_failed` (wrong login/password/server: Zeta
 | `symbols(search?)` | `SymbolSpec[]` |
 | `history.deals({ from?, to?, limit? })` | `{ data: Deal[], truncated }` |
 | `stats({ from?, to? })` | `AccountStats`: profit, win rate, profit factor, drawdown, growth, per symbol and per day |
+| `risk()` | `AccountRisk`: the account's risk rules and, per limit, what is used, what remains and the equity level that breaches it |
+| `setRisk({ dailyLoss?, maxDrawdown?, profitTarget?, startingBalance?, dayStartsAt?, timeZone?, action? })` | `AccountRisk`. Limits are `{ percent: 5 }` (of the starting balance) or `{ amount: 5000 }`; `action` is `notify` or `close_all` |
+| `resetRisk()`, `deleteRisk()` | `AccountRisk` after ending a breach and measuring afresh; nothing after removing the rules |
 | `placeOrder({ symbol, side, volume, type?, price?, sl?, tp?, deviation?, expiration?, comment?, clientRef? }, { idempotencyKey? })` | `Order` |
 | `closePosition(ticket, { volume?, comment? }, { idempotencyKey? })` | `Order` |
 | `modifyPosition(ticket, { sl?, tp? })` | `Order` (omitted = keep, `null` = remove) |
@@ -120,7 +123,7 @@ It throws `ZetaError` with code `auth_failed` (wrong login/password/server: Zeta
 | `cancelOrder(ticket)` | `Order` |
 | `getOrder(orderId)` | `Order` |
 | `waitForOrder(orderId, { timeoutMs?, intervalMs? })` | `Order` once its outcome is known |
-| `stream({ symbols?, onTick, onAccount, onPositions, onOrders, onStatus, onSubscribed, onEvent, onOpen, onError })` | `{ close(), closed }` |
+| `stream({ symbols?, onTick, onAccount, onPositions, onOrders, onStatus, onSubscribed, onRisk, onEvent, onOpen, onError })` | `{ close(), closed }` |
 
 `timeframe`: `M1 M5 M15 M30 H1 H4 D1 W1 MN1`. `from` / `to` / `expiration` take a `Date` or an ISO string.
 `type` defaults to `market`; `limit` and `stop` need `price`. Symbols use the usual names (`EURUSD`);
@@ -183,7 +186,7 @@ class ZetaError extends Error {
 | 400 | `validation_failed` (`details.fields`), `idempotency_key_required`, `invalid_idempotency_key` |
 | 401 | `unauthorized` |
 | 402 | `payment_required` (no credits yet), `credits_exhausted` |
-| 403 | `read_only_key` (a read-only key on a request that trades or changes accounts), `read_only_account` (trading on an account added with the investor password), `live_trading_not_allowed`, `account_suspended`, `email_not_verified`, `free_hours_used` (`details.resetsAt`) |
+| 403 | `read_only_key` (a read-only key on a request that trades or changes accounts), `read_only_account` (trading on an account added with the investor password), `risk_limit_breached` (a new order while a `close_all` risk rule is breached), `live_trading_not_allowed`, `account_suspended`, `email_not_verified`, `free_hours_used` (`details.resetsAt`) |
 | 404 | `not_found`, `position_not_found`, `order_not_found`, `symbol_not_found` |
 | 409 | `account_exists` (`details.accountId`), `external_ref_exists`, `account_limit_reached`, `account_not_connected` (`details.status: "waking"` = it is waking up, poll until connected), `idempotency_key_reused` |
 | 422 | the broker rejected the trade (`message` has the reason, `order.retcode` the MT5 code) |
@@ -193,6 +196,22 @@ class ZetaError extends Error {
 SDK-side codes (status 0): `network_error`, `timeout`, `aborted`, `connection_lost`, `closed`,
 `invalid_idempotency_key`, `validation_failed` (bad ticket), `auth_failed` / `account_stopped`
 (from `waitUntilConnected`), `handler_error` (your callback threw), `websocket_unavailable`.
+
+## Risk rules
+
+```ts
+const acc = zeta.account(id);
+await acc.setRisk({ dailyLoss: { percent: 5 }, maxDrawdown: { percent: 10, mode: 'trailing' }, profitTarget: { percent: 8 }, action: 'close_all' });
+const { state } = await acc.risk();
+console.log(state?.dailyLoss?.remaining, state?.maxDrawdown?.level, state?.breached);
+```
+
+Zeta API checks the rules on every account update, so you do not keep a stream open or do the
+arithmetic. Deposits and withdrawals are not counted as profit or loss. On a breach the stream sends a
+`risk` event (`onRisk`). With `close_all` every position is closed, pending orders are cancelled and
+new orders answer `403 risk_limit_breached` until the trading day ends or you call `resetRisk()`.
+A read-only account can use `notify` only. An account with rules stays connected, and connected
+time is billed.
 
 ## Streaming (SSE)
 
@@ -238,7 +257,7 @@ ws.close();
 | `subscribe(accountId, symbols?, handlers?)` / `unsubscribe(accountId)` | live events |
 | `placeOrder`, `closePosition`, `modifyPosition`, `modifyOrder`, `cancelOrder` | same arguments as the REST handle, with `accountId` first; resolve with the `Order`, reject with `ZetaError` |
 | `ping()`, `close()`, `connected` | |
-| `on(event, fn)` → unsubscribe function; `off(event, fn)` | events: `tick`, `account`, `positions`, `orders`, `status`, `subscribed` (`(data, accountId)`), `open`, `close`, `error`, `reconnecting` |
+| `on(event, fn)` → unsubscribe function; `off(event, fn)` | events: `tick`, `account`, `positions`, `orders`, `status`, `subscribed`, `risk` (`(data, accountId)`), `open`, `close`, `error`, `reconnecting` |
 
 - Auth: the `Authorization` header when you pass a `WebSocket` implementation (the `ws` package), otherwise
   `{ op: "auth" }` as the first message (browsers cannot set headers). Force either with `auth: 'header' | 'message'`.
