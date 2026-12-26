@@ -5,6 +5,10 @@
   "license": "MIT",
   "author": "Alle-AI",
   "homepage": "https://zetaapi.cloud",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zetaapi/zetaapi-js.git"
+  },
   "bugs": {
     "email": "support@zetaapi.cloud",
     "url": "https://zetaapi.cloud/docs"
