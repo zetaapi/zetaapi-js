@@ -250,6 +250,55 @@ export interface DealsResult {
   truncated: boolean;
 }
 
+export interface StatsParams {
+  /** Default: 30 days before `to`; at most 366 days back. */
+  from?: Date | string;
+  /** Default: now. */
+  to?: Date | string;
+}
+
+/** Trading statistics for a period. Money is in the account currency; a trade is one closing deal. */
+export interface AccountStats {
+  from: string;
+  to: string;
+  currency: string | null;
+  startBalance: number | null;
+  endBalance: number | null;
+  deposits: number;
+  withdrawals: number;
+  netProfit: number;
+  grossProfit: number;
+  grossLoss: number;
+  commission: number;
+  swap: number;
+  fee: number;
+  /** Return on the balance, deposits and withdrawals taken out. */
+  growthPercent: number | null;
+  trades: number;
+  wonTrades: number;
+  lostTrades: number;
+  winRatePercent: number | null;
+  profitFactor: number | null;
+  expectancy: number | null;
+  averageWin: number | null;
+  averageLoss: number | null;
+  bestTrade: number | null;
+  worstTrade: number | null;
+  maxConsecutiveWins: number;
+  maxConsecutiveLosses: number;
+  volume: number;
+  averageHoldingSeconds: number | null;
+  /** Largest fall of the balance from a high (closed trades). */
+  maxDrawdown: number;
+  maxDrawdownPercent: number | null;
+  long: { trades: number; wonTrades: number; netProfit: number };
+  short: { trades: number; wonTrades: number; netProfit: number };
+  bySymbol: { symbol: string; trades: number; wonTrades: number; volume: number; netProfit: number }[];
+  daily: { date: string; trades: number; netProfit: number; balance: number | null }[];
+  /** true when the account has more deals in the period than one answer reads. */
+  truncated: boolean;
+}
+
 // ---------- trading ----------
 
 export type Side = 'buy' | 'sell';

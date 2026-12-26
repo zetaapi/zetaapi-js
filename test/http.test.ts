@@ -47,6 +47,7 @@ describe('requests', () => {
       { status: 200, body: { symbol: 'EURUSD', data: [] } },
       { status: 200, body: { data: [], truncated: false } },
       { status: 200, body: { from: 'a', to: 'b', data: [], totals: {} } },
+      { status: 200, body: { trades: 3, netProfit: 18 } },
     ]);
     const acc = zeta.account(ACC);
     const q = await acc.quotes(['EURUSD', 'XAUUSD']);
@@ -58,6 +59,8 @@ describe('requests', () => {
     expect(calls[1]!.url).toContain('/candles?symbol=EURUSD&timeframe=M5&limit=10&from=2026-01-01T00%3A00%3A00.000Z');
     expect(calls[2]!.url).toMatch(/\/history\/deals\?limit=5$/);
     expect(calls[3]!.url).toMatch(/\/v1\/usage\?from=2026-11-01&to=2026-11-16$/);
+    expect((await acc.stats({ from: new Date('2026-12-01T00:00:00Z') })).trades).toBe(3);
+    expect(calls[4]!.url).toMatch(/\/stats\?from=2026-12-01T00%3A00%3A00.000Z$/);
   });
 
   it('sleep, the account\'s idle timeout and workspace settings', async () => {

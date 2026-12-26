@@ -3,7 +3,7 @@ import { ZetaError } from './errors.js';
 import { DEFAULT_BASE_URL, type FetchLike, HttpClient, type HttpRequest } from './http.js';
 import { type StreamHandle, type StreamOptions, openStream } from './sse.js';
 import type {
-  Account, AccountInfo, Broker, CandlesParams, CandlesResult, ClosePositionParams, CreateAccountParams, DealsParams, DealsResult,
+  Account, AccountInfo, AccountStats, StatsParams, Broker, CandlesParams, CandlesResult, ClosePositionParams, CreateAccountParams, DealsParams, DealsResult,
   ListAccountsParams, Me, ModifyOrderParams, ModifyPositionParams, Order, Page, PendingOrder, PlaceOrderParams, Position, Quote,
   Settings, Snapshot, SymbolSpec, TradeOptions, UpdateAccountParams, UpdateCredentialsParams, UpdateSettingsParams, Usage, UsageParams,
 } from './types.js';
@@ -241,6 +241,11 @@ export class AccountHandle {
   async quotes(symbols: string | string[], opts: RequestOptions = {}): Promise<Quote[]> {
     const csv = Array.isArray(symbols) ? symbols.join(',') : symbols;
     return (await get<{ data: Quote[] }>(this.http, `${this.base}/quotes${query({ symbols: csv })}`, opts)).data;
+  }
+
+  /** Trading statistics for a period (default: the last 30 days): profit, win rate, profit factor, drawdown, growth, per symbol and per day. */
+  stats(params: StatsParams = {}, opts: RequestOptions = {}): Promise<AccountStats> {
+    return get(this.http, `${this.base}/stats${query({ from: iso(params.from), to: iso(params.to) })}`, opts);
   }
 
   /** Price history bars, oldest first. */

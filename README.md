@@ -112,6 +112,7 @@ It throws `ZetaError` with code `auth_failed` (wrong login/password/server: Zeta
 | `candles({ symbol, timeframe, limit?, from?, to? })` | `{ symbol, brokerSymbol, timeframe, truncated, data: Candle[] }`, oldest first |
 | `symbols(search?)` | `SymbolSpec[]` |
 | `history.deals({ from?, to?, limit? })` | `{ data: Deal[], truncated }` |
+| `stats({ from?, to? })` | `AccountStats`: profit, win rate, profit factor, drawdown, growth, per symbol and per day |
 | `placeOrder({ symbol, side, volume, type?, price?, sl?, tp?, deviation?, expiration?, comment?, clientRef? }, { idempotencyKey? })` | `Order` |
 | `closePosition(ticket, { volume?, comment? }, { idempotencyKey? })` | `Order` |
 | `modifyPosition(ticket, { sl?, tp? })` | `Order` (omitted = keep, `null` = remove) |
