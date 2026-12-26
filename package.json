@@ -1,0 +1,65 @@
+{
+  "name": "zetaapi-sdk",
+  "version": "0.1.2",
+  "description": "Official JavaScript/TypeScript client for the Zeta API: cloud MetaTrader 4/5 over REST, SSE and WebSocket.",
+  "license": "MIT",
+  "author": "Alle-AI",
+  "homepage": "https://zetaapi.cloud",
+  "bugs": {
+    "email": "support@zetaapi.cloud",
+    "url": "https://zetaapi.cloud/docs"
+  },
+  "keywords": [
+    "metatrader",
+    "mt5",
+    "mt4",
+    "trading",
+    "forex",
+    "api",
+    "sdk",
+    "zeta"
+  ],
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/cjs-package.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/ws": "^8.5.10",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.9",
+    "ws": "^8.18.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
