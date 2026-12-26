@@ -71,11 +71,11 @@ Every method takes an optional last argument `{ signal }` (an `AbortSignal`).
 
 | Method | Returns |
 |---|---|
-| `zeta.accounts.create({ login, password, server, platform?, externalRef?, readOnly? })` | `Account` (status `provisioning`). `readOnly: true` with the account's investor password: reads work, trading answers `403 read_only_account` |
+| `zeta.accounts.create({ login, password, server, platform?, externalRef?, readOnly?, sleepAfterMinutes? })` | `Account` (status `provisioning`). `readOnly: true` with the account's investor password: reads work, trading answers `403 read_only_account` |
 | `zeta.accounts.list({ limit?, cursor?, externalRef? })` | `{ data: Account[], nextCursor }` |
 | `zeta.accounts.listAll({ limit?, externalRef? })` | async iterator over every account |
 | `zeta.accounts.get(id)` | `Account` |
-| `zeta.accounts.updateCredentials(id, { password, server? })` | `Account` (terminal logs in again) |
+| `zeta.accounts.updateCredentials(id, { password, server?, readOnly? })` | `Account` (terminal logs in again) |
 | `zeta.accounts.sleep(id)` | `Account` with status `sleeping`: the terminal closes and connected time stops counting. Positions stay at the broker; the next data or trading request wakes it. Works with a read-only key |
 | `zeta.accounts.update(id, { sleepAfterMinutes })` | `Account`. The account's own idle timeout in minutes (5-120); `null` = the workspace's setting |
 | `zeta.accounts.delete(id)` | `void` (terminal stops; positions stay open at the broker) |
@@ -118,9 +118,9 @@ It throws `ZetaError` with code `auth_failed` (wrong login/password/server: Zeta
 | `resetRisk()`, `deleteRisk()` | `AccountRisk` after ending a breach and measuring afresh; nothing after removing the rules |
 | `placeOrder({ symbol, side, volume, type?, price?, sl?, tp?, deviation?, expiration?, comment?, clientRef? }, { idempotencyKey? })` | `Order` |
 | `closePosition(ticket, { volume?, comment? }, { idempotencyKey? })` | `Order` |
-| `modifyPosition(ticket, { sl?, tp? })` | `Order` (omitted = keep, `null` = remove) |
-| `modifyOrder(ticket, { price?, sl?, tp?, expiration? })` | `Order` |
-| `cancelOrder(ticket)` | `Order` |
+| `modifyPosition(ticket, { sl?, tp? }, { idempotencyKey? })` | `Order` (omitted = keep, `null` = remove) |
+| `modifyOrder(ticket, { price?, sl?, tp?, expiration? }, { idempotencyKey? })` | `Order` |
+| `cancelOrder(ticket, { idempotencyKey? })` | `Order` |
 | `getOrder(orderId)` | `Order` |
 | `waitForOrder(orderId, { timeoutMs?, intervalMs? })` | `Order` once its outcome is known |
 | `stream({ symbols?, onTick, onAccount, onPositions, onOrders, onStatus, onSubscribed, onRisk, onEvent, onOpen, onError })` | `{ close(), closed }` |
