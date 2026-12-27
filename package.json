@@ -1,14 +1,10 @@
 {
   "name": "zetaapi-sdk",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Official JavaScript/TypeScript client for the Zeta API: cloud MetaTrader 4/5 over REST, SSE and WebSocket.",
   "license": "MIT",
   "author": "Alle-AI",
   "homepage": "https://zetaapi.cloud",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/zetaapi/zetaapi-js.git"
-  },
   "bugs": {
     "email": "support@zetaapi.cloud",
     "url": "https://zetaapi.cloud/docs"
@@ -21,7 +17,8 @@
     "forex",
     "api",
     "sdk",
-    "zeta"
+    "zeta",
+    "ccxt"
   ],
   "type": "module",
   "main": "./dist/cjs/index.js",
@@ -36,6 +33,16 @@
       "require": {
         "types": "./dist/cjs/index.d.ts",
         "default": "./dist/cjs/index.js"
+      }
+    },
+    "./ccxt": {
+      "import": {
+        "types": "./dist/esm/ccxt/index.d.ts",
+        "default": "./dist/esm/ccxt/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/ccxt/index.d.ts",
+        "default": "./dist/cjs/ccxt/index.js"
       }
     },
     "./package.json": "./package.json"
@@ -61,9 +68,18 @@
     "@types/ws": "^8.5.10",
     "typescript": "^5.6.3",
     "vitest": "^2.1.9",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "ccxt": "^4.5.99"
   },
   "publishConfig": {
     "access": "public"
+  },
+  "peerDependencies": {
+    "ccxt": ">=4.5.99"
+  },
+  "peerDependenciesMeta": {
+    "ccxt": {
+      "optional": true
+    }
   }
 }

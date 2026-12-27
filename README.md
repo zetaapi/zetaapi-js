@@ -287,6 +287,47 @@ Create with `platform: 'mt4'` (where the server enables it). Same API; `retcode`
 `deal` is `null`, a partial close moves the rest of the position to a new ticket (`order.remainingVolume`),
 candles report `spread` and `volume` as 0, and custom order comments are not sent.
 
+## CCXT interface (`npm install zetaapi-sdk ccxt`)
+
+Code written for [CCXT](https://github.com/ccxt/ccxt) runs on MetaTrader 4 and 5 accounts: the
+package carries a CCXT exchange class named `zeta`, with the unified calls CCXT users know.
+
+```ts
+import { zeta } from 'zetaapi-sdk/ccxt';
+
+const exchange = new zeta({ apiKey: 'zk_...', uid: '<Zeta account id>' }); // one account on the key: uid is optional
+await exchange.loadMarkets();
+await exchange.fetchTicker('EUR/USD:USD');               // bid and ask
+await exchange.fetchOHLCV('XAU/USD:USD', '1h', undefined, 100);
+await exchange.fetchBalance();
+const order = await exchange.createOrder('EUR/USD:USD', 'market', 'buy', 0.01, undefined,
+  { stopLoss: { triggerPrice: 1.05 }, takeProfit: { triggerPrice: 1.12 } });
+await exchange.fetchPositions();
+await exchange.closePosition('EUR/USD:USD');
+```
+
+- **Symbols.** Every MetaTrader instrument is a margin contract without expiry, so markets are CCXT
+  `swap` markets: `EUR/USD:USD`, `XAU/USD:USD`, `US30/USD:USD`. The plain MetaTrader name (`EURUSD`)
+  is the market id and works wherever a symbol does.
+- **Amounts are lots.** `contractSize` is the size of one lot (100000 for EURUSD).
+- **Covered:** `fetchMarkets`, `fetchTicker(s)`, `fetchBidsAsks`, `fetchOHLCV`, `fetchBalance`,
+  `fetchLeverage`, `createOrder` (market, limit, and stop with `triggerPrice`), `editOrder`,
+  `cancelOrder`, `cancelAllOrders`, `fetchOpenOrders`, `fetchOrder`, `fetchMyTrades`,
+  `fetchPositions`, `fetchPosition`, `closePosition`, `closeAllPositions`, `fetchAccounts`.
+  MetaTrader has no order book, no public trade list and no last-trade price, so those are not there
+  (`exchange.has` says so) and a ticker carries `bid` and `ask`.
+- **Errors** are CCXT errors (`InsufficientFunds`, `InvalidOrder`, `MarketClosed`, `BadSymbol`, ...).
+- **Orders are safe to retry:** each one carries an idempotency key; pass your own as
+  `params.idempotencyKey` and send an interrupted order again with the same key.
+- **Not in CCXT, added here:** `addAccount(login, password, server, platform)`,
+  `waitUntilConnected()`, `setPositionStops(ticket, stopLoss, takeProfit)`. Every endpoint is also
+  there the CCXT way (`exchange.privateGetV1AccountsIdStats({ id })`).
+- **Bots that find an exchange by name:** call `register()` from `zetaapi-sdk/ccxt` once and
+  `new ccxt.zeta(...)` and `ccxt.exchanges.includes('zeta')` work.
+
+`ccxt` is an optional peer dependency: install it only if you use this entry point. The exchange
+code is the same file offered to CCXT itself (`sdk/scripts/sync-ccxt.py` copies it here).
+
 ## Examples
 
 - [`examples/quickstart.mjs`](examples/quickstart.mjs): add an account, stream, buy, close, delete.
