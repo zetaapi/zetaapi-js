@@ -3,7 +3,7 @@ import { backoff, isNode, sleep } from './util.js';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-export const SDK_VERSION = '0.1.6';
+export const SDK_VERSION = '0.1.7';
 export const DEFAULT_BASE_URL = 'https://zetaapi.cloud';
 
 export interface HttpConfig {
