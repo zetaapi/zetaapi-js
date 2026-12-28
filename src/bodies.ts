@@ -12,11 +12,11 @@ export function closeBody(p: ClosePositionParams = {}): Record<string, unknown> 
 }
 
 export function modifyPositionBody(p: ModifyPositionParams): Record<string, unknown> {
-  return compact({ sl: p.sl, tp: p.tp });
+  return compact({ sl: p.sl, tp: p.tp, adjustStops: p.adjustStops });
 }
 
 export function modifyOrderBody(p: ModifyOrderParams): Record<string, unknown> {
-  return compact({ price: p.price, sl: p.sl, tp: p.tp, expiration: iso(p.expiration) });
+  return compact({ price: p.price, sl: p.sl, tp: p.tp, expiration: iso(p.expiration), adjustStops: p.adjustStops });
 }
 
 /** The caller's key, checked locally, or a new UUID. */

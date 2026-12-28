@@ -272,6 +272,17 @@ describe('trading and idempotency', () => {
     expect(calls[0]!.body).toMatchObject({ type: 'limit', price: 1.2, expiration: '2027-01-01T00:00:00.000Z' });
   });
 
+  it('sends adjustStops when asked', async () => {
+    const { zeta, calls } = client([1, 2, 3].map(() => ({ status: 200, body: order({ status: 'done' }) })));
+    const acc = zeta.account(ACC);
+    await acc.modifyPosition(5, { sl: 1.1, adjustStops: true });
+    await acc.modifyOrder(6, { tp: 1.3, adjustStops: true });
+    await acc.placeOrder({ symbol: 'EURUSD', side: 'buy', volume: 0.01, sl: 1.1, adjustStops: true });
+    expect(calls[0]!.body).toEqual({ sl: 1.1, adjustStops: true });
+    expect(calls[1]!.body).toEqual({ tp: 1.3, adjustStops: true });
+    expect(calls[2]!.body).toMatchObject({ sl: 1.1, adjustStops: true });
+  });
+
   it('sends the other trading calls with a key', async () => {
     const { zeta, calls } = client([1, 2, 3, 4].map(() => ({ status: 200, body: order({ status: 'done' }) })));
     const acc = zeta.account(ACC);

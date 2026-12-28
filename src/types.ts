@@ -482,6 +482,8 @@ export interface PlaceOrderParams {
   price?: number;
   sl?: number;
   tp?: number;
+  /** Place a stop that is too close at the closest level the broker allows, instead of refusing it. */
+  adjustStops?: boolean;
   /** Market only: max slippage in points. */
   deviation?: number;
   /** Pending orders only (ISO 8601 or Date). */
@@ -502,6 +504,8 @@ export interface ClosePositionParams {
 export interface ModifyPositionParams {
   sl?: number | null;
   tp?: number | null;
+  /** Place a stop that is too close at the closest level the broker allows, instead of refusing it. */
+  adjustStops?: boolean;
 }
 
 export interface ModifyOrderParams {
@@ -509,6 +513,8 @@ export interface ModifyOrderParams {
   sl?: number | null;
   tp?: number | null;
   expiration?: Date | string | null;
+  /** Place a stop that is too close at the closest level the broker allows, instead of refusing it. */
+  adjustStops?: boolean;
 }
 
 export interface TradeOptions {
@@ -554,6 +560,8 @@ export interface Order {
   clientRef: string | null;
   comment: string | null;
   magic: string | null;
+  /** `adjustStops` changed sl or tp: `sl` / `tp` are the levels in place. */
+  stopsAdjusted?: boolean;
   createdAt: string;
   updatedAt: string;
 }

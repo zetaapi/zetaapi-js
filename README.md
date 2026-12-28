@@ -129,10 +129,10 @@ It throws `ZetaError` with code `auth_failed` (wrong login/password/server: Zeta
 | `risk()` | `AccountRisk`: the account's risk rules and, per limit, what is used, what remains and the equity level that breaches it |
 | `setRisk({ dailyLoss?, maxDrawdown?, profitTarget?, startingBalance?, dayStartsAt?, timeZone?, action? })` | `AccountRisk`. Limits are `{ percent: 5 }` (of the starting balance) or `{ amount: 5000 }`; `action` is `notify` or `close_all` |
 | `resetRisk()`, `deleteRisk()` | `AccountRisk` after ending a breach and measuring afresh; nothing after removing the rules |
-| `placeOrder({ symbol, side, volume, type?, price?, sl?, tp?, deviation?, expiration?, comment?, clientRef? }, { idempotencyKey? })` | `Order` |
+| `placeOrder({ symbol, side, volume, type?, price?, sl?, tp?, deviation?, expiration?, comment?, clientRef?, adjustStops? }, { idempotencyKey? })` | `Order` |
 | `closePosition(ticket, { volume?, comment? }, { idempotencyKey? })` | `Order` |
-| `modifyPosition(ticket, { sl?, tp? }, { idempotencyKey? })` | `Order` (omitted = keep, `null` = remove) |
-| `modifyOrder(ticket, { price?, sl?, tp?, expiration? }, { idempotencyKey? })` | `Order` |
+| `modifyPosition(ticket, { sl?, tp?, adjustStops? }, { idempotencyKey? })` | `Order` (omitted = keep, `null` = remove). `adjustStops: true`: a level closer than the broker allows is placed at the closest allowed one |
+| `modifyOrder(ticket, { price?, sl?, tp?, expiration?, adjustStops? }, { idempotencyKey? })` | `Order` |
 | `cancelOrder(ticket, { idempotencyKey? })` | `Order` |
 | `getOrder(orderId)` | `Order` |
 | `waitForOrder(orderId, { timeoutMs?, intervalMs? })` | `Order` once its outcome is known |
