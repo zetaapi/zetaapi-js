@@ -1,7 +1,11 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import ccxt from 'ccxt';
 import { describe, expect, it } from 'vitest';
 
 import { register, zeta } from '../src/ccxt/index.js';
+import { SDK_VERSION } from '../src/http.js';
 
 const ACC = '11111111-1111-4111-8111-111111111111';
 const SYMBOLS = { data: [
@@ -61,6 +65,22 @@ describe('zetaapi-sdk/ccxt', () => {
     await exchange.setPositionStops(55, 1.09);
     expect(calls[1]).toMatchObject({ method: 'PATCH', body: { sl: 1.09 } });
     expect(calls[1]!.url.endsWith('/positions/55')).toBe(true);
+  });
+
+  it('names itself in the User-Agent, unless the caller sets one', async () => {
+    const seen: unknown[] = [];
+    const server = createServer((req, res) => {
+      seen.push(req.headers['user-agent']);
+      res.setHeader('content-type', 'application/json').end('{"data":[]}');
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const urls = { api: { private: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
+    try {
+      for (const own of [{}, { userAgent: 'my-bot/1' }]) await (new zeta({ apiKey: 'zk_test', urls, ...own }) as any).privateGetV1Accounts();
+    } finally {
+      server.close();
+    }
+    expect(seen).toEqual([`zetaapi-js/${SDK_VERSION} (ccxt)`, 'my-bot/1']);
   });
 
   it('register() puts zeta into ccxt', () => {

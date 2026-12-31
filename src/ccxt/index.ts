@@ -20,6 +20,7 @@
 import ccxt, { AuthenticationError, NetworkError, RequestTimeout } from 'ccxt';
 import type { Dict, Order } from 'ccxt';
 
+import { SDK_VERSION } from '../http.js';
 import Generated from './generated.js';
 
 /** Leave a stop as it is (the default of `setPositionStops`). */
@@ -30,6 +31,11 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 /** The CCXT exchange, plus three calls CCXT has no name for. */
 export class zeta extends Generated {
+  /** Names this package in the User-Agent; without it CCXT sends the one of a Chrome browser. */
+  override describe(): any {
+    return this.deepExtend(super.describe(), { userAgent: `zetaapi-js/${SDK_VERSION} (ccxt)` });
+  }
+
   /** Add a MetaTrader account to Zeta and use it from now on. Then `waitUntilConnected()`. */
   async addAccount(login: number | string, password: string, server: string, platform: 'mt5' | 'mt4' = 'mt5', params: Dict = {}): Promise<Dict> {
     const account = (await this.privatePostV1Accounts({ login, password, server, platform, ...params })) as Dict;
