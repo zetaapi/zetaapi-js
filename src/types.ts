@@ -27,8 +27,12 @@ export interface Account {
   isDemo: boolean | null;
   /** Added as read-only (investor password): trading requests are refused. */
   readOnly: boolean;
+  /** The broker lets the saved password trade; null = not known yet. */
+  passwordCanTrade: boolean | null;
   /** This account's own idle timeout in minutes; null = the workspace's setting. */
   sleepAfterMinutes: number | null;
+  /** Your own labels on this account. */
+  tags: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -119,11 +123,17 @@ export interface Settings {
   sleepAfterMinutesDefault: number | null;
   sleepAfterMinutesMin: number;
   sleepAfterMinutesMax: number;
+  /** The workspace is locked to read-only: trading answers 403 read_only_workspace, whatever key is used. */
+  readOnlyWorkspace: boolean;
+  readOnlyWorkspaceSince: string | null;
 }
 
+/** Send `sleepAfterMinutes`, `tags` or both: what is left out stays as it is. */
 export interface UpdateAccountParams {
   /** This account's own idle timeout in minutes; null = the workspace's setting. */
-  sleepAfterMinutes: number | null;
+  sleepAfterMinutes?: number | null;
+  /** The account's labels from now on: this list replaces the one it had (`[]` removes them all). */
+  tags?: string[];
 }
 
 export interface UpdateSettingsParams {
@@ -144,6 +154,8 @@ export interface CreateAccountParams {
   readOnly?: boolean;
   /** This account's own idle timeout in minutes (default: the workspace's setting). */
   sleepAfterMinutes?: number | null;
+  /** Your own labels, at most 20. Each: 1-64 characters, letters, digits and `. _ : = / @ + -`, no spaces or commas. */
+  tags?: string[];
 }
 
 export interface UpdateCredentialsParams {
@@ -158,11 +170,53 @@ export interface ListAccountsParams {
   limit?: number;
   cursor?: string;
   externalRef?: string;
+  /** Only accounts that carry this tag; several: only accounts that carry all of them. */
+  tag?: string | string[];
+  /** Only accounts in this status, e.g. "sleeping" or "auth_failed". */
+  status?: AccountStatus;
 }
 
 export interface Page<T> {
   data: T[];
   nextCursor: string | null;
+}
+
+/** Which accounts a bulk wake or sleep acts on: these ids (1-500), or every account that carries a tag. */
+export type BulkSelectParams =
+  | { accountIds: string[] }
+  | {
+    tag: string;
+    /** `nextCursor` of the previous answer. */
+    cursor?: string;
+  };
+
+export interface BulkError {
+  /** The same code the single call answers with, e.g. "account_exists". */
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+/** One account's outcome in a bulk call. `ok: false` never stops the others. */
+export interface BulkResult {
+  /** Position in the list sent (bulkAdd only). */
+  index?: number;
+  /** The account; null when none was made. */
+  id: string | null;
+  ok: boolean;
+  /** The account as it is now (when `ok`). */
+  account?: Account;
+  /** Why this one was not done (when not `ok`). */
+  error?: BulkError;
+}
+
+export interface BulkAnswer {
+  /** One entry per account, in the order sent. */
+  data: BulkResult[];
+  succeeded: number;
+  failed: number;
+  /** With `tag`: send it as `cursor` for the next accounts; null = all done. */
+  nextCursor?: string | null;
 }
 
 // ---------- account data ----------
@@ -172,6 +226,8 @@ export interface Snapshot<T> {
   asOf: string;
   /** true = older than a few seconds, or the account is not connected. */
   stale: boolean;
+  /** Only when true: the terminal could not read everything, so `data` may lack some entries. */
+  incomplete?: true;
   data: T;
 }
 
@@ -185,6 +241,8 @@ export interface AccountInfo {
   leverage: number;
   currency: string;
   isDemo: boolean;
+  /** MT5 only: false on a netting account (one position per symbol). May be absent. */
+  hedging?: boolean;
 }
 
 export interface Position {
@@ -214,6 +272,8 @@ export interface PendingOrder {
   type: PendingOrderType;
   volume: number;
   price: number;
+  /** Stop-limit orders only (MT5): the price of the limit order placed once `price` is reached. */
+  stopLimitPrice?: number;
   sl: number | null;
   tp: number | null;
   createdAt: string;
@@ -232,10 +292,56 @@ export interface Quote {
   time: string;
 }
 
+/** The whole answer of the quotes endpoint (`quotesAnswer`). */
+export interface QuotesAnswer {
+  data: Quote[];
+  /** Symbols asked for that have no price right now (a closed market, an expired future). Empty when all have one. */
+  missing: string[];
+}
+
 /** A streamed price (same shape as a quote). */
 export type Tick = Quote;
 
-export type Timeframe = 'M1' | 'M5' | 'M15' | 'M30' | 'H1' | 'H4' | 'D1' | 'W1' | 'MN1';
+export interface MarginParams {
+  symbol: string;
+  side: 'buy' | 'sell';
+  /** Lots. */
+  volume: number;
+  /** Work it out at this price (for a pending order). Default: the current ask for a buy, bid for a sell. MT4 always uses the current price. */
+  price?: number;
+}
+
+/** The margin an order would need, as the account's terminal works it out. */
+export interface MarginEstimate {
+  symbol: string;
+  brokerSymbol: string;
+  side: 'buy' | 'sell';
+  volume: number;
+  /** The price it was worked out at. */
+  price: number;
+  /** In the account currency. */
+  margin: number;
+  currency: string;
+  /** Free margin now. */
+  freeMargin: number;
+  /** `freeMargin` minus `margin`. */
+  freeMarginAfter: number;
+  /** false when `freeMarginAfter` is below zero. */
+  enough: boolean;
+}
+
+export interface ServerTime {
+  /** Now, real UTC (ISO 8601). */
+  time: string;
+  /** The same moment on the broker's trade server clock: `YYYY-MM-DD HH:MM:SS.mmm`. */
+  brokerTime: string;
+  /** `brokerTime` minus `time`, in seconds. */
+  offsetSeconds: number;
+}
+
+export type Timeframe =
+  | 'M1' | 'M2' | 'M3' | 'M4' | 'M5' | 'M6' | 'M10' | 'M12' | 'M15' | 'M20' | 'M30'
+  | 'H1' | 'H2' | 'H3' | 'H4' | 'H6' | 'H8' | 'H12' | 'D1' | 'W1' | 'MN1';
 
 export interface CandlesParams {
   symbol: string;
@@ -260,6 +366,18 @@ export interface Candle {
   volume: number;
 }
 
+/**
+ * A `candle` stream event: one bar of a symbol and timeframe, from the account's terminal.
+ * `time` is the bar's open time in UTC, as in `candles()`.
+ */
+export interface LiveCandle extends Candle {
+  symbol: string;
+  brokerSymbol: string;
+  timeframe: Timeframe;
+  /** false: the bar is still forming and is sent again when it changes; true: it is finished, this is its last state. */
+  complete: boolean;
+}
+
 export interface CandlesResult {
   symbol: string;
   brokerSymbol: string;
@@ -268,6 +386,38 @@ export interface CandlesResult {
   truncated: boolean;
   /** Bars, oldest first. */
   data: Candle[];
+}
+
+export interface TicksParams {
+  symbol: string;
+  /** At most 30 days ago. */
+  from: Date | string;
+  /** Default: now. */
+  to?: Date | string;
+  /** 1-10000, default 1000. */
+  limit?: number;
+}
+
+export interface HistoryTick {
+  /** Real UTC time, to the millisecond. */
+  time: string;
+  bid: number | null;
+  ask: number | null;
+  /** Last traded price; null where the broker sends none (most forex symbols). */
+  last: number | null;
+  /** Traded with this tick; 0 when only the quote changed. */
+  volume: number;
+}
+
+export interface TicksResult {
+  symbol: string;
+  brokerSymbol: string;
+  /** true if the period holds more ticks. */
+  truncated: boolean;
+  /** `from` of the next page; null on the last one. */
+  nextFrom: string | null;
+  /** Ticks, oldest first. */
+  data: HistoryTick[];
 }
 
 export interface SymbolSpec {
@@ -287,11 +437,19 @@ export interface SymbolSpec {
 }
 
 export interface DealsParams {
+  /** Default: 7 days before `to`. At most 90 days per request, unless `position` or `order` is given. */
   from?: Date | string;
   to?: Date | string;
-  /** 1-1000. */
+  /** 1-1000, default 500. */
   limit?: number;
+  /** Only what belongs to this position (its ticket). Then `from` and `to` are optional and may span any time. */
+  position?: number;
+  /** Only what belongs to this order (its ticket). Not together with `position`. */
+  order?: number;
 }
+
+/** The same questions as for deals: a period, or one position or one order. */
+export type HistoryOrdersParams = DealsParams;
 
 export interface Deal {
   ticket: number;
@@ -308,14 +466,14 @@ export interface Deal {
   swap: number;
   fee: number;
   /** Stop loss / take profit: on the `in` deal the levels the position was opened with, on the closing deal the levels it had when it closed. */
-  sl?: number | null;
-  tp?: number | null;
+  sl: number | null;
+  tp: number | null;
   /**
    * Why the deal happened. MT5: who sent the order (`client` desktop, `mobile`, `web`, `expert` = a program, which
    * includes orders sent through Zeta) or the server acting on a stop loss (`sl`), take profit (`tp`) or stop out (`so`).
    * MT4: `sl`, `tp` or `so` on the closing row, otherwise null.
    */
-  reason?: 'client' | 'mobile' | 'web' | 'expert' | 'sl' | 'tp' | 'so' | 'rollover' | 'vmargin' | 'split' | 'corporate_action' | 'other' | null;
+  reason: 'client' | 'mobile' | 'web' | 'expert' | 'sl' | 'tp' | 'so' | 'rollover' | 'vmargin' | 'split' | 'corporate_action' | 'other' | null;
   /** Real UTC, daylight saving included. */
   time: string;
   comment: string;
@@ -324,6 +482,45 @@ export interface Deal {
 
 export interface DealsResult {
   data: Deal[];
+  truncated: boolean;
+}
+
+/** An order that is finished: filled, cancelled, expired or rejected. */
+export interface HistoryOrder {
+  ticket: number;
+  /** The position it opened, added to or closed; 0 when the order made no deal. */
+  positionId: number;
+  /** A close-by order: the opposite position. Otherwise null. */
+  positionById: number | null;
+  symbol: string;
+  brokerSymbol: string;
+  type: 'buy' | 'sell' | 'buy_limit' | 'sell_limit' | 'buy_stop' | 'sell_stop' | 'buy_stop_limit' | 'sell_stop_limit' | 'close_by' | 'other';
+  state: 'started' | 'placed' | 'canceled' | 'partial' | 'filled' | 'rejected' | 'expired' | 'request_add' | 'request_modify' | 'request_cancel' | 'other';
+  /** The volume asked for. */
+  volume: number;
+  filledVolume: number;
+  /** The price in the order; null for a market order without one. */
+  price: number | null;
+  /** A stop-limit order: its limit price. Otherwise null. */
+  stopLimitPrice: number | null;
+  sl: number | null;
+  tp: number | null;
+  /** When the order was placed. */
+  createdAt: string;
+  /** When it was filled, cancelled, expired or rejected. */
+  doneAt: string;
+  expiration: string | null;
+  /**
+   * Who or what placed it: `client` desktop, `mobile`, `web`, `expert` = a program (which includes orders sent
+   * through Zeta), or the broker acting on a stop loss (`sl`), take profit (`tp`) or stop out (`so`). MT4: null.
+   */
+  reason: 'client' | 'mobile' | 'web' | 'expert' | 'sl' | 'tp' | 'so' | 'other' | null;
+  comment: string;
+  magic: string | null;
+}
+
+export interface HistoryOrdersResult {
+  data: HistoryOrder[];
   truncated: boolean;
 }
 
@@ -407,6 +604,50 @@ export interface AccountRisk {
   updatedAt: string | null;
 }
 
+export type TrailingUnits = 'points' | 'pips' | 'price';
+
+/** What `setTrailingStop` takes. `distance`, `activateAfter` and `step` are in `units`. */
+export interface TrailingStopParams {
+  /** How far behind the best price the stop loss follows. */
+  distance: number;
+  /** points (default), pips (10 points where the price has 3 or 5 decimals, else 1 point) or price. */
+  units?: TrailingUnits;
+  /** Start only once the position is this far in profit. Default 0: at once. */
+  activateAfter?: number;
+  /** Move the stop only when it can move by at least this much. Default: a tenth of the distance. */
+  step?: number;
+}
+
+/**
+ * The trailing stop of a position: Zeta API moves the stop loss behind the best price the position
+ * reaches, and never back.
+ */
+export interface TrailingStop {
+  accountId: string;
+  /** The position. */
+  ticket: number;
+  symbol: string;
+  brokerSymbol: string;
+  side: 'buy' | 'sell';
+  distance: number;
+  units: TrailingUnits;
+  activateAfter: number;
+  step: number;
+  /** false while the position has not yet reached `activateAfter`. */
+  active: boolean;
+  /** The best price seen since the trailing stop was set: highest for a buy, lowest for a sell. */
+  bestPrice: number | null;
+  /** The last stop loss the trailing stop set; null before the first move. */
+  stopLoss: number | null;
+  /** How many times the stop loss was moved. */
+  moves: number;
+  lastMoveAt: string | null;
+  /** Set when the last move was refused (it is tried again after 15 seconds, then after longer waits); null otherwise. */
+  lastError: { code: string; message: string; at: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** A `risk` stream event. */
 export type RiskEvent =
   | { event: 'breach'; rule: 'daily_loss' | 'max_drawdown'; at: string; action: RiskAction; equity: number; limit: number; level: number; state: RiskState }
@@ -469,19 +710,34 @@ export interface AccountStats {
 // ---------- trading ----------
 
 export type Side = 'buy' | 'sell';
-export type OrderType = 'market' | 'limit' | 'stop';
+export type OrderType = 'market' | 'limit' | 'stop' | 'stop_limit';
+/**
+ * How `sl` / `tp` are given. "price": the level itself. The others are a distance from the entry
+ * price: "distance" (in price, e.g. 0.0050), "points", "pips" (10 points where the price has 3 or
+ * 5 decimals, else 1 point), "money" (what the trade has lost or won there, in the account
+ * currency), "balance_percent" (the same as a percentage of the balance).
+ */
+export type StopUnits = 'price' | 'distance' | 'points' | 'pips' | 'money' | 'balance_percent';
 
 export interface PlaceOrderParams {
   symbol: string;
   side: Side;
-  /** Default "market". Give "limit" or "stop" together with `price`. */
+  /** Default "market". Give "limit", "stop" or "stop_limit" (MT5 only) together with `price`. */
   type?: OrderType;
   /** Lots, e.g. 0.01. */
   volume: number;
-  /** Required for limit / stop, forbidden for market. */
+  /** Required for limit / stop / stop_limit, forbidden for market. For stop_limit: the price that wakes the order up. */
   price?: number;
+  /** stop_limit only (required there): when the market reaches `price`, a limit order is placed at this price. */
+  stopLimitPrice?: number;
+  /** Stop loss: a price, or a distance from the entry price when `slUnits` says so. */
   sl?: number;
+  /** Take profit: a price, or a distance from the entry price when `tpUnits` says so. */
   tp?: number;
+  /** Default "price". The answer always gives `sl` as a price. */
+  slUnits?: StopUnits;
+  /** Default "price". The answer always gives `tp` as a price. */
+  tpUnits?: StopUnits;
   /** Place a stop that is too close at the closest level the broker allows, instead of refusing it. */
   adjustStops?: boolean;
   /** Market only: max slippage in points. */
@@ -500,18 +756,46 @@ export interface ClosePositionParams {
   comment?: string;
 }
 
+/** Closes every open position, or those of one symbol and/or one direction. */
+export interface CloseAllPositionsParams {
+  /** Only positions of this symbol (the usual name or the broker's own). */
+  symbol?: string;
+  /** Only positions in this direction. */
+  side?: Side;
+  /** Set on each closing deal. */
+  comment?: string;
+}
+
+export interface CloseAllPositionsResult {
+  /** One order record per position that was open: look at each `status`. */
+  data: Order[];
+  /** Positions without an order record: refused before an order was made, or `not_attempted` (send the request again with the same key). */
+  errors: Array<{ ticket: number; code: string; message: string }>;
+  closed: number;
+  /** Not closed, or not known yet: the other records in `data`, plus `errors`. */
+  failed: number;
+}
+
 /** Omitted = keep, null = remove. */
 export interface ModifyPositionParams {
   sl?: number | null;
   tp?: number | null;
+  /** How `sl` is given (default "price"); a distance is measured from the position's open price. */
+  slUnits?: StopUnits;
+  tpUnits?: StopUnits;
   /** Place a stop that is too close at the closest level the broker allows, instead of refusing it. */
   adjustStops?: boolean;
 }
 
 export interface ModifyOrderParams {
   price?: number;
+  /** A stop-limit order only (MT5): its limit price. */
+  stopLimitPrice?: number;
   sl?: number | null;
   tp?: number | null;
+  /** How `sl` is given (default "price"); a distance is measured from the order's price after this change. */
+  slUnits?: StopUnits;
+  tpUnits?: StopUnits;
   expiration?: Date | string | null;
   /** Place a stop that is too close at the closest level the broker allows, instead of refusing it. */
   adjustStops?: boolean;
@@ -524,7 +808,7 @@ export interface TradeOptions {
 }
 
 export type OrderStatus = 'pending' | 'sent' | 'filled' | 'partially_filled' | 'placed' | 'done' | 'rejected' | 'unknown';
-export type OrderAction = 'place' | 'close' | 'modify_position' | 'modify_order' | 'cancel_order';
+export type OrderAction = 'place' | 'close' | 'close_by' | 'modify_position' | 'modify_order' | 'cancel_order';
 
 /** Zeta's record of a trading action. */
 export interface Order {
@@ -541,8 +825,11 @@ export interface Order {
   type: string | null;
   volume: number | null;
   price: number | null;
+  /** Always a price, also when the request gave a distance (`slUnits`). */
   sl: number | null;
   tp: number | null;
+  /** Stop-limit orders: the limit price. */
+  stopLimitPrice: number | null;
   targetTicket: number | null;
   /** The position ticket (to close it later). */
   position: number | null;
@@ -552,7 +839,7 @@ export interface Order {
   deal: number | null;
   fillPrice: number | null;
   filledVolume: number | null;
-  /** MT4 partial close: the rest of the position gets a new ticket. */
+  /** MT4 partial close or close-by: the rest of the position gets a new ticket. */
   remainingVolume: number | null;
   /** MT5 retcode (MT4: GetLastError code). */
   retcode: number | null;
@@ -561,7 +848,7 @@ export interface Order {
   comment: string | null;
   magic: string | null;
   /** `adjustStops` changed sl or tp: `sl` / `tp` are the levels in place. */
-  stopsAdjusted?: boolean;
+  stopsAdjusted: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -590,10 +877,158 @@ export interface Usage {
   totals: { accountMinutesAwake: number; trades: number; apiRequests: number; minimumMinutes: number };
 }
 
+export type ApiKeyScope = 'full' | 'read_only';
+
+/** The key a request was made with (`me().apiKey`). */
+export interface MeApiKey {
+  id: string;
+  prefix: string;
+  /** `read_only` keys cannot trade or change accounts. */
+  scope: ApiKeyScope;
+  /** The only accounts this key works on. Empty = every account of the workspace. */
+  accountIds: string[];
+  /** When this key stops working. null = it does not expire. */
+  expiresAt: string | null;
+}
+
+/** The limits that hold for the caller right now; they grow with the workspace's number of accounts. */
+export interface MeLimits {
+  /** REST requests a minute with this key. */
+  requestsPerMinute: number;
+  /** Accounts one WebSocket connection may follow. */
+  wsAccountsPerConnection: number;
+  /** Messages you may send on one WebSocket connection per 10 seconds. */
+  wsMessagesPer10s: number;
+}
+
+/** Prepaid credit and how long it lasts (`GET /v1/balance`). */
+export interface Balance {
+  /** Prepaid credit in US dollars; null when this workspace does not pay with credits. */
+  balanceUsd: number | null;
+  /** true under the level at which the "balance is low" email is sent. */
+  low: boolean;
+  perAccountHourUsd: number;
+  /** Accounts that are not asleep or stopped. */
+  awakeAccounts: number;
+  /** Hours until the balance is empty if those accounts stay awake; null when none is awake. */
+  hoursLeft: number | null;
+  /** Automatic top-up is on and not paused. */
+  autoTopup: boolean;
+}
+
 export interface Me {
   tenant: { id: string; name: string };
-  apiKey?: { id: string; prefix: string };
+  apiKey?: MeApiKey | null;
+  limits?: MeLimits;
   [k: string]: unknown;
+}
+
+export interface CreateApiKeyParams {
+  /** 1-64 characters, for your own reference (e.g. your customer's id). */
+  name: string;
+  /** The only accounts the key works on: 1 to 50 account ids. */
+  accountIds: string[];
+  /** `full` (default): read and trade. `read_only`: reads and the live stream only. */
+  scope?: ApiKeyScope;
+  /** The key stops working this many minutes from now. Default one day, at most 30 days. Send this or `expiresAt`, not both. */
+  expiresInMinutes?: number;
+  /** The same as a moment in time. */
+  expiresAt?: Date | string;
+}
+
+export interface ListApiKeysParams {
+  /** Only keys limited to this account. */
+  accountId?: string;
+}
+
+/** A key limited to some accounts (`/v1/keys`). The key itself is never in it: only `prefix`. */
+export interface ApiKey {
+  id: string;
+  name: string | null;
+  /** The first 12 characters of the key, safe to display. */
+  prefix: string;
+  scope: ApiKeyScope;
+  /** The only accounts the key works on. */
+  accountIds: string[];
+  /** When the key stops working. */
+  expiresAt: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+/** The answer of `keys.create`: `key` is the full key, shown only this once. */
+export interface CreatedApiKey extends ApiKey {
+  key: string;
+}
+
+export type ConnectLinkStatus = 'open' | 'connecting' | 'refused' | 'connected' | 'expired' | 'revoked' | 'used_up';
+
+/** Every field is optional: a link with nothing fixed lets your customer type the account number, the server and the password. */
+export interface CreateConnectLinkParams {
+  /**
+   * Ask for a new password for this account of yours instead of adding one. Only
+   * `expiresInMinutes` and `returnUrl` may come with it.
+   */
+  accountId?: string;
+  /** Default `mt5`. */
+  platform?: 'mt5' | 'mt4';
+  /** Fix the broker server. Left out: your customer types it. */
+  server?: string;
+  /** Fix the MetaTrader account number. Left out: your customer types it. */
+  login?: number;
+  /** `true`: the page asks for the investor (read-only) password and says that you cannot trade. */
+  readOnly?: boolean;
+  /** Your own reference for the account that is added (e.g. your customer's id). */
+  externalRef?: string;
+  /** Tags for the account that is added. */
+  tags?: string[];
+  /** Minutes until the link stops working: 5 to 43,200 (30 days). Default 7 days. */
+  expiresInMinutes?: number;
+  /** An https address of yours. Once connected, the page shows a button back to it, with `?zeta_link=<link id>` added. */
+  returnUrl?: string;
+}
+
+export interface ListConnectLinksParams {
+  /** 1 to 200. Default 50. */
+  limit?: number;
+  /** `nextCursor` of the page before. */
+  cursor?: string;
+}
+
+/** A connect link (`/v1/connect-links`). The address itself is never in it: see `CreatedConnectLink`. */
+export interface ConnectLink {
+  id: string;
+  /**
+   * `open`: not used yet. `connecting`: details were typed, the account is logging in.
+   * `connected`: done, the account is yours to use. `refused`: the details were not accepted;
+   * your customer can correct them on the same page. `used_up`: all tries used.
+   * `expired`, `revoked`: the link no longer works.
+   */
+  status: ConnectLinkStatus;
+  /** `add`: a new account. `password`: a new password for an account of yours. */
+  purpose: 'add' | 'password';
+  /** The account, once details were typed. */
+  accountId: string | null;
+  platform: 'mt5' | 'mt4';
+  server: string | null;
+  login: number | null;
+  readOnly: boolean;
+  externalRef: string | null;
+  tags: string[];
+  returnUrl: string | null;
+  /** How many times details were typed. */
+  attempts: number;
+  /** Why the last try made no account: the error code `accounts.create` would have answered. Your customer is not shown it. */
+  lastError: string | null;
+  createdAt: string;
+  expiresAt: string;
+  connectedAt: string | null;
+}
+
+/** The answer of `connectLinks.create`: `url` is the address to send to your customer, shown only this once. */
+export interface CreatedConnectLink extends ConnectLink {
+  url: string;
 }
 
 export interface Broker {
@@ -616,6 +1051,8 @@ export interface StatusEvent {
 
 export interface SnapshotEvent<T> {
   asOf: string;
+  /** Only when true: the terminal could not read everything, so `data` may lack some entries. */
+  incomplete?: true;
   data: T;
 }
 
@@ -633,6 +1070,12 @@ export interface StreamEventMap {
   tick: Tick;
   subscribed: SubscribedEvent;
   risk: RiskEvent;
+  /** Only when the stream asked for `candles`. */
+  candle: LiveCandle;
+  /** Only when the stream asked for `deals`: a deal made while the stream is open. */
+  deal: Deal;
+  /** One copied action or skip, on the streams of both linked accounts. */
+  copy: CopyEvent;
 }
 
 export type StreamEventName = keyof StreamEventMap;

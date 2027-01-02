@@ -1,8 +1,8 @@
-import { closeBody, idempotencyKey, modifyOrderBody, modifyPositionBody, placeBody, ticketPath } from './bodies.js';
+import { closeBody, closeByBody, idempotencyKey, modifyOrderBody, modifyPositionBody, placeBody, ticketPath } from './bodies.js';
 import { ZetaError } from './errors.js';
-import type { StreamHandlers } from './sse.js';
+import { HANDLERS, type StreamHandlers, type SubscribeOptions } from './sse.js';
 import type {
-  ClosePositionParams, ModifyOrderParams, ModifyPositionParams, Order, PlaceOrderParams, StreamEventMap, StreamEventName, TradeOptions,
+  ClosePositionParams, ModifyOrderParams, ModifyPositionParams, Order, PlaceOrderParams, StreamEventMap, StreamEventName, Timeframe, TradeOptions,
 } from './types.js';
 import { backoff } from './util.js';
 
@@ -75,13 +75,15 @@ export class ZetaSocket {
   private attempt = 0;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
-  private readonly subs = new Map<string, { symbols: string[] | undefined; handlers: StreamHandlers | undefined }>();
+  private readonly subs = new Map<string, { symbols: string[] | undefined; candles: Timeframe[] | undefined; deals: boolean; handlers: StreamHandlers | undefined }>();
   private readonly listeners = new Map<string, Set<(...a: unknown[]) => void>>();
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private lastMessageAt = 0;
   /** The upgrade was answered 401 (wrong key in the header). */
   private refused = false;
+  /** The key already holds as many connections as it may: the close that follows (4429) is final. */
+  private tooMany: ZetaError | undefined;
   private readonly impl: WebSocketConstructor;
   private readonly authMode: 'header' | 'message';
   private readonly url: string;
@@ -118,16 +120,25 @@ export class ZetaSocket {
 
   /**
    * Live events for an account: the current state at once, then every change. Calling it
-   * again replaces the symbols. `handlers` (optional) get only this account's events.
+   * again replaces the symbols, candles and deals. The handlers in `options` get only this account's events.
+   * `candles: ['M1', 'H1']` adds `candle` events for every symbol given (up to 3 timeframes, symbols times
+   * timeframes at most 20); `deals: true` adds a `deal` event for every deal made from then on.
    */
-  async subscribe(accountId: string, symbols?: string[], handlers?: StreamHandlers): Promise<{ accountId: string; symbols: string[] }> {
-    this.subs.set(accountId, { symbols, handlers });
+  async subscribe(accountId: string, symbols?: string[], options?: SubscribeOptions): Promise<{ accountId: string; symbols: string[] }> {
+    const candles = options?.candles?.length ? [...options.candles] : undefined;
+    const sub = { symbols, candles, deals: options?.deals === true, handlers: options as StreamHandlers | undefined };
+    const before = this.subs.get(accountId);
+    this.subs.set(accountId, sub);
     try {
-      const r = await this.request({ op: 'subscribe', accountId, ...(symbols ? { symbols } : {}) });
+      const r = await this.request({ op: 'subscribe', accountId, ...subscribeFields(sub) });
       return r.data as { accountId: string; symbols: string[] };
     } catch (e) {
-      // A refused subscription (not found, too many) must not come back on reconnect.
-      if (e instanceof ZetaError && e.status >= 400 && e.status < 500) this.subs.delete(accountId);
+      // A refused subscription (not found, too many) must not come back on reconnect. A refused
+      // replacement leaves the earlier stream running on the server: keep that one.
+      if (e instanceof ZetaError && e.status >= 400 && e.status < 500 && this.subs.get(accountId) === sub) {
+        if (before) this.subs.set(accountId, before);
+        else this.subs.delete(accountId);
+      }
       throw e;
     }
   }
@@ -137,23 +148,30 @@ export class ZetaSocket {
     await this.request({ op: 'unsubscribe', accountId });
   }
 
+  // In every trade the body comes first: op, accountId, ticket and idempotencyKey always win.
   async placeOrder(accountId: string, params: PlaceOrderParams, opts: TradeOptions = {}): Promise<Order> {
-    return this.trade({ op: 'order', accountId, idempotencyKey: idempotencyKey(opts.idempotencyKey), ...placeBody(params) });
+    return this.trade({ ...placeBody(params), op: 'order', accountId, idempotencyKey: idempotencyKey(opts.idempotencyKey) });
   }
 
   async closePosition(accountId: string, ticket: number, params: ClosePositionParams = {}, opts: TradeOptions = {}): Promise<Order> {
     ticketPath(ticket);
-    return this.trade({ op: 'close', accountId, ticket, idempotencyKey: idempotencyKey(opts.idempotencyKey), ...closeBody(params) });
+    return this.trade({ ...closeBody(params), op: 'close', accountId, ticket, idempotencyKey: idempotencyKey(opts.idempotencyKey) });
+  }
+
+  /** Closes a position against an opposite position of the same symbol (`by` is its ticket). */
+  async closePositionBy(accountId: string, ticket: number, by: number, opts: TradeOptions = {}): Promise<Order> {
+    ticketPath(ticket);
+    return this.trade({ ...closeByBody(by), op: 'closeBy', accountId, ticket, idempotencyKey: idempotencyKey(opts.idempotencyKey) });
   }
 
   async modifyPosition(accountId: string, ticket: number, params: ModifyPositionParams, opts: TradeOptions = {}): Promise<Order> {
     ticketPath(ticket);
-    return this.trade({ op: 'modifyPosition', accountId, ticket, idempotencyKey: idempotencyKey(opts.idempotencyKey), ...modifyPositionBody(params) });
+    return this.trade({ ...modifyPositionBody(params), op: 'modifyPosition', accountId, ticket, idempotencyKey: idempotencyKey(opts.idempotencyKey) });
   }
 
   async modifyOrder(accountId: string, ticket: number, params: ModifyOrderParams, opts: TradeOptions = {}): Promise<Order> {
     ticketPath(ticket);
-    return this.trade({ op: 'modifyOrder', accountId, ticket, idempotencyKey: idempotencyKey(opts.idempotencyKey), ...modifyOrderBody(params) });
+    return this.trade({ ...modifyOrderBody(params), op: 'modifyOrder', accountId, ticket, idempotencyKey: idempotencyKey(opts.idempotencyKey) });
   }
 
   async cancelOrder(accountId: string, ticket: number, opts: TradeOptions = {}): Promise<Order> {
@@ -269,7 +287,7 @@ export class ZetaSocket {
     for (const p of this.pending.values()) if (p.msg.op === 'subscribe') pendingSubscribes.add(String(p.msg.accountId));
     for (const [accountId, s] of this.subs) {
       if (pendingSubscribes.has(accountId)) continue;
-      this.raw({ op: 'subscribe', id: `__resub:${accountId}`, accountId, ...(s.symbols ? { symbols: s.symbols } : {}) });
+      this.raw({ op: 'subscribe', id: `__resub:${accountId}`, accountId, ...subscribeFields(s) });
     }
     for (const [id, p] of this.pending) this.sendPending(id, p);
   }
@@ -290,7 +308,7 @@ export class ZetaSocket {
     this.emit(type, msg.data, accountId);
     const h = this.subs.get(accountId)?.handlers;
     if (h) {
-      const key = ({ tick: 'onTick', account: 'onAccount', positions: 'onPositions', orders: 'onOrders', status: 'onStatus', subscribed: 'onSubscribed', risk: 'onRisk' } as const)[type];
+      const key = HANDLERS[type];
       try {
         if (key) (h[key] as ((d: unknown) => void) | undefined)?.(msg.data);
         h.onEvent?.(type, msg.data);
@@ -313,7 +331,12 @@ export class ZetaSocket {
     if (id === '__auth') {
       if (msg.ok) return this.onAuthed();
       const err = toError();
-      this.emit('error', err.status ? err : new ZetaError({ status: 401, code: err.code, message: err.message }));
+      if (err.status) return void this.emit('error', err);
+      // The answer to auth carries no status: a wrong key is 401, too many connections 429.
+      const status = err.code === 'unauthorized' ? 401 : err.code === 'too_many_connections' ? 429 : 0;
+      const known = new ZetaError({ status, code: err.code, message: err.message, details: err.details });
+      if (err.code === 'too_many_connections') this.tooMany = known;
+      this.emit('error', known);
       return;
     }
     if (typeof id === 'string' && id.startsWith('__resub:')) {
@@ -347,6 +370,15 @@ export class ZetaSocket {
       this.closedByUser = true;
       this.failAll(err);
       this.emit('error', err);
+      this.emit('close', { code, reason, willReconnect: false });
+      return;
+    }
+    if (this.tooMany) {
+      // Too many connections for this key: another attempt would be refused the same way.
+      const err = this.tooMany;
+      this.tooMany = undefined;
+      this.closedByUser = true;
+      this.failAll(err);
       this.emit('close', { code, reason, willReconnect: false });
       return;
     }
@@ -412,4 +444,9 @@ export class ZetaSocket {
       }
     }
   }
+}
+
+/** The fields of a subscribe message: only what was asked for is sent. */
+function subscribeFields(s: { symbols: string[] | undefined; candles: Timeframe[] | undefined; deals: boolean }): Record<string, unknown> {
+  return { ...(s.symbols ? { symbols: s.symbols } : {}), ...(s.candles ? { candles: s.candles } : {}), ...(s.deals ? { deals: true } : {}) };
 }

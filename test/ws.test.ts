@@ -34,6 +34,11 @@ function startServer(onMsg: (c: Conn, m: Msg, conns: Conn[]) => void): Promise<{
       const m = JSON.parse(String(raw)) as Msg;
       c.msgs.push(m);
       if (m.op === 'auth') {
+        if (m.key === 'zk_many') {
+          // Like Zeta: a key limited to accounts that already holds its connections. No status in the answer.
+          ws.send(JSON.stringify({ type: 'result', id: m.id, ok: false, error: { code: 'too_many_connections', message: 'At most 5 connections' } }));
+          return ws.close(4429, 'too many connections');
+        }
         if (m.key === 'zk_good') return ws.send(JSON.stringify({ type: 'result', id: m.id, ok: true, data: { authenticated: true } }));
         ws.send(JSON.stringify({ type: 'result', id: m.id, ok: false, error: { code: 'unauthorized', message: 'bad' } }));
         return ws.close(4401, 'unauthorized');
@@ -126,6 +131,25 @@ describe('ZetaSocket', () => {
     expect(err.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it('sends closeBy, stop-limit orders and stops as a distance', async () => {
+    const { base, conns } = await startServer((c, m) => {
+      reply(c, m, { id: 'ord-1', action: m.op === 'closeBy' ? 'close_by' : 'place', status: 'filled' }, { status: 201 });
+    });
+    const s = open(base);
+    const o = await s.closePositionBy('acc', 11, 22, { idempotencyKey: 'key-00000002' });
+    await s.placeOrder('acc', { symbol: 'EURUSD', side: 'buy', type: 'stop_limit', volume: 0.01, price: 1.1, stopLimitPrice: 1.099, sl: 50, slUnits: 'pips' });
+    await s.modifyOrder('acc', 33, { stopLimitPrice: 1.098, tp: 20, tpUnits: 'money' });
+    await s.modifyPosition('acc', 44, { sl: 1, slUnits: 'balance_percent' });
+    await expect(s.closePositionBy('acc', 11, 0)).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(o.action).toBe('close_by');
+    const sent = conns[0]!.msgs.map(({ id: _id, ...m }) => m);
+    expect(sent).toHaveLength(4);
+    expect(sent[0]).toEqual({ op: 'closeBy', accountId: 'acc', ticket: 11, by: 22, idempotencyKey: 'key-00000002' });
+    expect(sent[1]).toMatchObject({ op: 'order', type: 'stop_limit', price: 1.1, stopLimitPrice: 1.099, sl: 50, slUnits: 'pips' });
+    expect(sent[2]).toMatchObject({ op: 'modifyOrder', ticket: 33, stopLimitPrice: 1.098, tp: 20, tpUnits: 'money' });
+    expect(sent[3]).toMatchObject({ op: 'modifyPosition', ticket: 44, sl: 1, slUnits: 'balance_percent' });
+  });
+
   it('reconnects, subscribes again and resends an unanswered trade with the same key', async () => {
     const { base, conns } = await startServer((c, m, all) => {
       if (m.op === 'subscribe') return reply(c, m, { accountId: m.accountId, symbols: m.symbols ?? [] });
@@ -149,6 +173,39 @@ describe('ZetaSocket', () => {
     const k2 = second.find((m) => m.op === 'order')!.idempotencyKey;
     expect(k2).toBe(k1);
     expect(events).toEqual(['open', 'close:true', 'open']);
+  });
+
+  it('subscribes with candles and deals, delivers both and asks again after a reconnect', async () => {
+    const { base, conns } = await startServer((c, m, all) => {
+      if (m.op === 'subscribe') {
+        reply(c, m, { accountId: m.accountId, symbols: m.symbols ?? [] });
+        if (m.accountId !== 'A') return;
+        c.ws.send(JSON.stringify({ type: 'candle', accountId: 'A', data: { symbol: 'EURUSD', timeframe: 'M1', complete: false } }));
+        c.ws.send(JSON.stringify({ type: 'deal', accountId: 'A', data: { ticket: 77 } }));
+        return;
+      }
+      if (m.op === 'order') {
+        if (all.indexOf(c) === 0) return c.ws.terminate();
+        reply(c, m, { id: 'ord-1', status: 'filled' }, { status: 201 });
+      }
+    });
+    const s = open(base, { maxReconnectDelayMs: 20 });
+    const all: string[] = [];
+    const mine: (string | number)[] = [];
+    s.on('candle', (c, accountId) => all.push(`${accountId}:${c.timeframe}`));
+    s.on('deal', (d, accountId) => all.push(`${accountId}:${d.ticket}`));
+    await s.subscribe('A', ['EURUSD'], { candles: ['M1', 'H1'], deals: true, onCandle: (c) => mine.push(c.timeframe), onDeal: (d) => mine.push(d.ticket) });
+    await s.subscribe('B', ['EURUSD'], { onTick: () => undefined });
+    await waitFor(() => mine.length >= 2);
+    expect(mine.slice(0, 2)).toEqual(['M1', 77]);
+    expect(all.slice(0, 2)).toEqual(['A:M1', 'A:77']);
+    const first = conns[0]!.msgs.filter((m) => m.op === 'subscribe');
+    expect(first[0]).toMatchObject({ accountId: 'A', symbols: ['EURUSD'], candles: ['M1', 'H1'], deals: true });
+    expect(Object.keys(first[1]!).sort()).toEqual(['accountId', 'id', 'op', 'symbols']);
+    await s.placeOrder('A', { symbol: 'EURUSD', side: 'buy', volume: 0.01 }); // the first connection dies here
+    const again = conns[1]!.msgs.filter((m) => m.op === 'subscribe');
+    expect(again.find((m) => m.accountId === 'A')).toMatchObject({ symbols: ['EURUSD'], candles: ['M1', 'H1'], deals: true });
+    expect(Object.keys(again.find((m) => m.accountId === 'B')!).sort()).toEqual(['accountId', 'id', 'op', 'symbols']);
   });
 
   it('does not resubscribe an account after unsubscribe', async () => {
@@ -188,6 +245,81 @@ describe('ZetaSocket', () => {
     expect(conns).toHaveLength(0);
     expect(reconnects).toEqual([]);
     expect(errors).toContain('unauthorized');
+  });
+
+  it('stops on too many connections (429, close 4429), without reconnecting', async () => {
+    const { base, conns } = await startServer(() => {});
+    const s = open(base, { auth: 'message', maxReconnectDelayMs: 10 }, 'zk_many');
+    const errors: [string, number][] = [];
+    const reconnects: number[] = [];
+    const closes: boolean[] = [];
+    s.on('error', (e) => errors.push([e.code, e.status]));
+    s.on('reconnecting', (i) => reconnects.push(i.attempt));
+    s.on('close', (i) => closes.push(i.willReconnect));
+    await expect(s.ping()).rejects.toMatchObject({ code: 'too_many_connections', status: 429 });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(conns).toHaveLength(1);
+    expect(reconnects).toEqual([]);
+    expect(errors).toEqual([['too_many_connections', 429]]);
+    expect(closes).toEqual([false]);
+    await expect(s.ping()).rejects.toMatchObject({ code: 'closed' });
+  });
+
+  it('still reconnects after a 4429 that is the rate limit, not the connection limit', async () => {
+    const { base, conns } = await startServer((c, m) => {
+      if (conns.length === 1) return c.ws.close(4429, 'rate limit');
+      reply(c, m, { accountId: m.accountId, symbols: [] });
+    });
+    const s = open(base, { maxReconnectDelayMs: 10 });
+    await expect(s.subscribe('A')).resolves.toMatchObject({ accountId: 'A' });
+    expect(conns.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps the earlier subscription when its replacement is refused', async () => {
+    const { base, conns } = await startServer((c, m) => {
+      if (m.op !== 'subscribe') return;
+      if (Array.isArray(m.symbols) && m.symbols.includes('BAD SYMBOL')) {
+        return fail(c, m, { code: 'validation_failed', message: 'Invalid request', status: 400 });
+      }
+      if (m.accountId === 'B') return fail(c, m, { code: 'not_found', message: 'Account not found', status: 404 });
+      reply(c, m, { accountId: m.accountId, symbols: m.symbols ?? [] });
+    });
+    const s = open(base, { maxReconnectDelayMs: 10 });
+    const mine: number[] = [];
+    await s.subscribe('A', ['EURUSD'], { deals: true, onTick: (t) => mine.push(t.bid) });
+    await expect(s.subscribe('A', ['BAD SYMBOL'])).rejects.toMatchObject({ status: 400 });
+    await expect(s.subscribe('B', ['EURUSD'])).rejects.toMatchObject({ status: 404 });
+    // The server kept the first stream of A: its handlers still get the events.
+    conns[0]!.ws.send(JSON.stringify({ type: 'tick', accountId: 'A', data: { symbol: 'EURUSD', bid: 1.5, ask: 1.6 } }));
+    await waitFor(() => mine.length === 1);
+    // After a reconnect the first subscription of A comes back, and B (never accepted) does not.
+    conns[0]!.ws.close(4000, 'drop');
+    await waitFor(() => conns.length === 2 && conns[1]!.msgs.some((m) => m.op === 'subscribe'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(conns[1]!.msgs.filter((m) => m.op === 'subscribe').map((m) => [m.accountId, m.symbols, m.deals])).toEqual([['A', ['EURUSD'], true]]);
+  });
+
+  it('delivers copy events, and the envelope of a trade wins over the body', async () => {
+    const { base, conns } = await startServer((c, m) => {
+      if (m.op === 'subscribe') {
+        reply(c, m, { accountId: m.accountId, symbols: [] });
+        return c.ws.send(JSON.stringify({ type: 'copy', accountId: m.accountId, data: { id: 'e1', linkId: 'L1', type: 'skipped', reason: 'symbol' } }));
+      }
+      reply(c, m, { id: 'ord-1', status: 'filled' }, { status: 201 });
+    });
+    const s = open(base);
+    const got: string[] = [];
+    s.on('copy', (e, accountId) => got.push(`${accountId}:${e.linkId}:${e.type}`));
+    await s.subscribe('A', undefined, { onCopy: (e) => got.push(`mine:${e.type}`) });
+    await waitFor(() => got.length === 2);
+    expect(got).toEqual(['A:L1:skipped', 'mine:skipped']);
+    const loose = { symbol: 'EURUSD', side: 'buy', volume: 0.01, sl: null, op: 'cancelOrder', accountId: 'other', ticket: 9, idempotencyKey: 'x', id: 'mine' };
+    await s.placeOrder('A', loose as never, { idempotencyKey: 'key-00000009' });
+    await s.closePosition('A', 77, { volume: 0.5, ticket: 9, op: 'order', accountId: 'other' } as never, { idempotencyKey: 'key-00000010' });
+    const [place, close] = conns[0]!.msgs.filter((m) => m.op !== 'subscribe');
+    expect(place).toEqual({ op: 'order', accountId: 'A', idempotencyKey: 'key-00000009', symbol: 'EURUSD', side: 'buy', type: 'market', volume: 0.01, id: place!.id });
+    expect(typeof place!.id).toBe('number');
+    expect(close).toEqual({ op: 'close', accountId: 'A', ticket: 77, idempotencyKey: 'key-00000010', volume: 0.5, id: close!.id });
   });
 
   it('close() rejects pending requests and ends the socket', async () => {

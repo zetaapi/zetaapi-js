@@ -1,6 +1,6 @@
 import { ZetaError, errorFromResponse } from './errors.js';
 import type { HttpClient } from './http.js';
-import type { StreamEventMap, StreamEventName } from './types.js';
+import type { StreamEventMap, StreamEventName, Timeframe } from './types.js';
 import { backoff, query, sleep } from './util.js';
 
 export interface SseMessage {
@@ -78,6 +78,12 @@ export interface StreamHandlers {
   onSubscribed?: (e: StreamEventMap['subscribed']) => void;
   /** A risk rule was breached, a target reached, positions closed, or the rules re-armed. */
   onRisk?: (e: StreamEventMap['risk']) => void;
+  /** A live bar (ask for them with `candles`): the forming bar when it changes, and once more with `complete: true` when it is finished. */
+  onCandle?: (candle: StreamEventMap['candle']) => void;
+  /** A deal made while the stream is open (ask for them with `deals: true`). */
+  onDeal?: (deal: StreamEventMap['deal']) => void;
+  /** A trade was copied or skipped by a copy link of this account (master or follower). */
+  onCopy?: (e: StreamEventMap['copy']) => void;
   /** Every event, including ones this SDK version does not know yet. */
   onEvent?: (name: string, data: unknown) => void;
   /** The stream is connected (again). The first events bring you up to date. */
@@ -86,7 +92,18 @@ export interface StreamHandlers {
   onError?: (err: ZetaError, willRetry: boolean) => void;
 }
 
-export interface StreamOptions extends StreamHandlers {
+/** What a stream carries besides the account's own events. */
+export interface StreamExtras {
+  /** Up to 3 timeframes: `candle` events for every symbol of the stream. Symbols times timeframes: at most 20. Needs symbols. */
+  candles?: Timeframe[];
+  /** true: a `deal` event for every deal made while the stream is open. */
+  deals?: boolean;
+}
+
+/** The third argument of `ZetaSocket.subscribe`: per-account handlers, and live candles and deals. */
+export interface SubscribeOptions extends StreamHandlers, StreamExtras {}
+
+export interface StreamOptions extends StreamHandlers, StreamExtras {
   /** Up to 50 symbols to receive ticks for (10 on MT4). */
   symbols?: string[];
   signal?: AbortSignal;
@@ -104,8 +121,10 @@ export interface StreamHandle {
 }
 
 const FATAL = new Set([400, 401, 403, 404]);
-const HANDLERS: Record<StreamEventName, keyof StreamHandlers> = {
+/** event name -> the handler that gets it (also used by the WebSocket client). */
+export const HANDLERS: Record<StreamEventName, keyof StreamHandlers> = {
   tick: 'onTick', account: 'onAccount', positions: 'onPositions', orders: 'onOrders', status: 'onStatus', subscribed: 'onSubscribed', risk: 'onRisk',
+  candle: 'onCandle', deal: 'onDeal', copy: 'onCopy',
 };
 
 /** Opens `GET /v1/accounts/{id}/stream` and keeps it open: reconnects with backoff until closed. */
@@ -120,7 +139,11 @@ export function openStream(http: HttpClient, accountId: string, opts: StreamOpti
   opts.signal?.addEventListener('abort', stop, { once: true });
   const maxDelay = opts.maxReconnectDelayMs ?? 30_000;
   const idleMs = opts.idleTimeoutMs ?? 45_000;
-  const path = `/v1/accounts/${encodeURIComponent(accountId)}/stream${query({ symbols: opts.symbols?.length ? opts.symbols.join(',') : undefined })}`;
+  const path = `/v1/accounts/${encodeURIComponent(accountId)}/stream${query({
+    symbols: opts.symbols?.length ? opts.symbols.join(',') : undefined,
+    candles: opts.candles?.length ? opts.candles.join(',') : undefined,
+    deals: opts.deals ? 'true' : undefined,
+  })}`;
 
   const report = (err: ZetaError, willRetry: boolean) => {
     if (stopped && willRetry) return;

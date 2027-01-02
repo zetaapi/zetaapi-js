@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SseParser, type SseMessage, Zeta, type ZetaError } from '../src/index.js';
+import { type Deal, type LiveCandle, SseParser, type SseMessage, Zeta, type ZetaError } from '../src/index.js';
 
 describe('SseParser', () => {
   const parse = (chunks: string[]) => {
@@ -72,6 +72,7 @@ describe('account.stream()', () => {
       res.write(ev('positions', { asOf: 't', data: [] }));
       res.write(ev('orders', { asOf: 't', data: [] }));
       res.write(ev('subscribed', { symbols: ['EURUSD'], unknown: [] }));
+      res.write(ev('copy', { id: 'e1', linkId: 'L1', type: 'opened', symbol: 'EURUSD' }));
       // a tick split across two writes
       const t = ev('tick', { symbol: 'EURUSD', bid: n, ask: n + 0.0001 });
       res.write(t.slice(0, 10));
@@ -94,6 +95,7 @@ describe('account.stream()', () => {
       onPositions: () => got.push('positions'),
       onOrders: () => got.push('orders'),
       onSubscribed: (e) => got.push(`subscribed:${e.symbols.join()}`),
+      onCopy: (e) => got.push(`copy:${e.linkId}:${e.type}`),
       onError: (e) => errors.push(e),
     });
     await waitFor(() => ticks.length >= 2);
@@ -101,10 +103,50 @@ describe('account.stream()', () => {
     await s.closed;
     expect(ticks.slice(0, 2)).toEqual([1, 2]);
     expect(opens).toBeGreaterThanOrEqual(2);
-    expect(got.slice(0, 6)).toEqual(['status:connected', 'account:100', 'positions', 'orders', 'subscribed:EURUSD', 'status:connected']);
+    expect(got.slice(0, 7)).toEqual(['status:connected', 'account:100', 'positions', 'orders', 'subscribed:EURUSD', 'copy:L1:opened', 'status:connected']);
     expect(paths[0]).toBe('/v1/accounts/acc-1/stream?symbols=EURUSD%2CXAUUSD');
     expect(auths[0]).toBe('Bearer zk_x');
     expect(errors[0]?.code).toBe('connection_lost');
+  });
+
+  it('asks for candles and deals and delivers both', async () => {
+    const paths: string[] = [];
+    const candle = { symbol: 'EURUSD', brokerSymbol: 'EURUSDm', timeframe: 'M1', time: '2027-01-02T10:00:00.000Z', open: 1.1, high: 1.2, low: 1, close: 1.15, tickVolume: 7, spread: 2, volume: 0, complete: false };
+    const base = await start((req, res) => {
+      paths.push(req.url!);
+      sseHead(res);
+      res.write(ev('candle', candle));
+      res.write(ev('candle', { ...candle, complete: true }));
+      res.write(ev('deal', { ticket: 55, symbol: 'EURUSD', entry: 'in', profit: 0 }));
+    });
+    const candles: LiveCandle[] = [];
+    const deals: Deal[] = [];
+    const names: string[] = [];
+    const s = new Zeta({ apiKey: 'k', baseUrl: base }).account('a').stream({
+      symbols: ['EURUSD', 'XAUUSD'], candles: ['M1', 'H1'], deals: true,
+      onCandle: (c) => candles.push(c), onDeal: (d) => deals.push(d), onEvent: (name) => names.push(name),
+    });
+    await waitFor(() => deals.length >= 1);
+    s.close();
+    await s.closed;
+    expect(paths[0]).toBe('/v1/accounts/a/stream?symbols=EURUSD%2CXAUUSD&candles=M1%2CH1&deals=true');
+    expect(candles.map((c) => [c.timeframe, c.complete])).toEqual([['M1', false], ['M1', true]]);
+    expect(deals[0]!.ticket).toBe(55);
+    expect(names).toEqual(['candle', 'candle', 'deal']);
+  });
+
+  it('sends neither candles nor deals unless asked', async () => {
+    const paths: string[] = [];
+    const base = await start((req, res) => {
+      paths.push(req.url!);
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'not_found', message: 'x' } }));
+    });
+    const acc = new Zeta({ apiKey: 'k', baseUrl: base }).account('a');
+    await acc.stream({ symbols: ['EURUSD'] }).closed;
+    await acc.stream({ symbols: ['EURUSD'], candles: [], deals: false }).closed;
+    await acc.stream().closed;
+    expect(paths).toEqual(['/v1/accounts/a/stream?symbols=EURUSD', '/v1/accounts/a/stream?symbols=EURUSD', '/v1/accounts/a/stream']);
   });
 
   it('retries 429 / 503 and stops for good on 401', async () => {
