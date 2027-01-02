@@ -3,7 +3,7 @@
 //  ---------------------------------------------------------------------------
 
 import Exchange from './abstract.js';
-import ccxt, { ArgumentsRequired, AuthenticationError, AccountSuspended, BadRequest, BadSymbol, ExchangeError, ExchangeNotAvailable, InsufficientFunds, InvalidOrder, MarketClosed, NotSupported, OrderNotFound, PermissionDenied, RateLimitExceeded, RequestTimeout } from 'ccxt';
+import ccxt, { ArgumentsRequired, AuthenticationError, AccountSuspended, BadRequest, BadSymbol, ExchangeError, ExchangeNotAvailable, InsufficientFunds, InvalidOrder, MarketClosed, NotSupported, NullResponse, OrderNotFound, PermissionDenied, RateLimitExceeded, RequestTimeout } from 'ccxt';
 const TICK_SIZE = (ccxt as any).TICK_SIZE;
 import type { Account, Balances, Dict, Int, Leverage, Market, Num, OHLCV, Order, OrderSide, OrderType, Position, Str, Strings, Ticker, Tickers, Trade } from 'ccxt';
 type Bool = boolean | undefined;
@@ -50,13 +50,17 @@ export default class zeta extends Exchange {
                 'closePosition': true,
                 'createOrder': true,
                 'createOrderWithTakeProfitAndStopLoss': true,
+                'createStopLimitOrder': true,
+                'createStopMarketOrder': true,
                 'createStopOrder': true,
                 'createTriggerOrder': true,
                 'editOrder': true,
                 'fetchAccounts': true,
                 'fetchBalance': true,
                 'fetchBidsAsks': true,
-                'fetchClosedOrders': false,
+                'fetchCanceledAndClosedOrders': true,
+                'fetchCanceledOrders': true,
+                'fetchClosedOrders': true,
                 'fetchCurrencies': false,
                 'fetchDepositAddress': false,
                 'fetchDeposits': false,
@@ -77,7 +81,7 @@ export default class zeta extends Exchange {
                 'fetchPositionsForSymbol': true,
                 'fetchTicker': true,
                 'fetchTickers': true,
-                'fetchTime': false,
+                'fetchTime': true,
                 'fetchTrades': false,
                 'fetchTradingFee': false,
                 'fetchTradingFees': false,
@@ -89,11 +93,23 @@ export default class zeta extends Exchange {
             },
             'timeframes': {
                 '1m': 'M1',
+                '2m': 'M2',
+                '3m': 'M3',
+                '4m': 'M4',
                 '5m': 'M5',
+                '6m': 'M6',
+                '10m': 'M10',
+                '12m': 'M12',
                 '15m': 'M15',
+                '20m': 'M20',
                 '30m': 'M30',
                 '1h': 'H1',
+                '2h': 'H2',
+                '3h': 'H3',
                 '4h': 'H4',
+                '6h': 'H6',
+                '8h': 'H8',
+                '12h': 'H12',
                 '1d': 'D1',
                 '1w': 'W1',
                 '1M': 'MN1',
@@ -131,13 +147,30 @@ export default class zeta extends Exchange {
                         'v1/accounts/{id}/candles',
                         'v1/accounts/{id}/symbols',
                         'v1/accounts/{id}/history/deals',
+                        'v1/accounts/{id}/history/orders',
                         'v1/accounts/{id}/stats',
+                        'v1/accounts/{id}/margin',
+                        'v1/accounts/{id}/server-time',
+                        'v1/accounts/{id}/ticks',
+                        'v1/accounts/{id}/trailing-stops',
+                        'v1/accounts/{id}/positions/{ticket}/trailing-stop',
+                        'v1/accounts/{id}/risk',
+                        'v1/balance',
+                        'v1/usage',
                     ],
                     'post': [
                         'v1/accounts',
                         'v1/accounts/{id}/orders',
+                        'v1/accounts/{id}/positions/close',
                         'v1/accounts/{id}/positions/{ticket}/close',
+                        'v1/accounts/{id}/positions/{ticket}/close-by',
                         'v1/accounts/{id}/sleep',
+                        'v1/accounts/{id}/wake',
+                        'v1/accounts/{id}/risk/reset',
+                    ],
+                    'put': [
+                        'v1/accounts/{id}/positions/{ticket}/trailing-stop',
+                        'v1/accounts/{id}/risk',
                     ],
                     'patch': [
                         'v1/accounts/{id}/positions/{ticket}',
@@ -147,6 +180,8 @@ export default class zeta extends Exchange {
                     'delete': [
                         'v1/accounts/{id}',
                         'v1/accounts/{id}/orders/{ticket}',
+                        'v1/accounts/{id}/positions/{ticket}/trailing-stop',
+                        'v1/accounts/{id}/risk',
                     ],
                 },
             },
@@ -166,17 +201,24 @@ export default class zeta extends Exchange {
                     'unauthorized': AuthenticationError,
                     'read_only_key': PermissionDenied,
                     'read_only_account': PermissionDenied,
+                    'read_only_workspace': PermissionDenied,
+                    'account_key': PermissionDenied,
+                    'payment_required': PermissionDenied,
                     'live_trading_not_allowed': PermissionDenied,
                     'risk_limit_breached': PermissionDenied,
                     'email_not_verified': PermissionDenied,
                     'account_suspended': AccountSuspended,
                     'volume_limit_exceeded': InvalidOrder,
                     'validation_failed': BadRequest,
+                    'invalid_params': BadRequest,
                     'idempotency_key_required': BadRequest,
                     'invalid_idempotency_key': BadRequest,
                     'idempotency_key_reused': BadRequest,
                     'not_found': BadRequest,
                     'symbol_not_found': BadSymbol,
+                    'not_available_on_mt4': NotSupported,
+                    'not_supported': NotSupported,
+                    'no_price': NullResponse,
                     'position_not_found': OrderNotFound,
                     'order_not_found': OrderNotFound,
                     'invalid_ticket': OrderNotFound,
@@ -823,12 +865,12 @@ export default class zeta extends Exchange {
      * @description create a trade order, the amount is in lots
      * @see https://zetaapi.cloud/docs/api#trading
      * @param {string} symbol unified symbol of the market to create an order in
-     * @param {string} type 'market' or 'limit', a market order with a triggerPrice is a stop order
+     * @param {string} type 'market' or 'limit'; a market order with a triggerPrice is a stop order, a limit order with a triggerPrice is a stop-limit order (MetaTrader 5 accounts only)
      * @param {string} side 'buy' or 'sell'
      * @param {float} amount how many lots to trade
-     * @param {float} [price] the price of a limit order
+     * @param {float} [price] the price of a limit order; of a stop-limit order, the price of the limit order that is placed once the triggerPrice is reached
      * @param {object} [params] extra parameters specific to the exchange API endpoint
-     * @param {float} [params.triggerPrice] the price at which a stop order becomes a market order
+     * @param {float} [params.triggerPrice] the price at which a stop order becomes a market order, or at which a stop-limit order places its limit order
      * @param {object} [params.stopLoss] *stopLoss object in params* containing the triggerPrice of the stop loss attached to the position
      * @param {object} [params.takeProfit] *takeProfit object in params* containing the triggerPrice of the take profit attached to the position
      * @param {string} [params.clientOrderId] your own label, kept by Zeta and returned with the order
@@ -862,15 +904,19 @@ export default class zeta extends Exchange {
             request['type'] = 'stop';
             request['price'] = this.parseToNumeric (this.priceToPrecision (market['symbol'], triggerPrice));
         } else if (type === 'limit') {
-            if (triggerPrice !== undefined) {
-                throw new NotSupported (this.id + ' createOrder() does not support stop-limit orders, use a market order with a triggerPrice for a stop order');
-            }
             if (price === undefined) {
                 throw new ArgumentsRequired (this.id + ' createOrder() requires a price argument for a limit order');
             }
-            request['price'] = this.parseToNumeric (this.priceToPrecision (market['symbol'], price));
+            if (triggerPrice !== undefined) {
+                // a stop-limit order: at the trigger price a limit order is placed at price
+                request['type'] = 'stop_limit';
+                request['price'] = this.parseToNumeric (this.priceToPrecision (market['symbol'], triggerPrice));
+                request['stopLimitPrice'] = this.parseToNumeric (this.priceToPrecision (market['symbol'], price));
+            } else {
+                request['price'] = this.parseToNumeric (this.priceToPrecision (market['symbol'], price));
+            }
         } else if (type !== 'market') {
-            throw new InvalidOrder (this.id + ' createOrder() supports market and limit orders and market orders with a triggerPrice');
+            throw new InvalidOrder (this.id + ' createOrder() supports market and limit orders, each with or without a triggerPrice');
         }
         if (stopLoss !== undefined) {
             const stopLossPrice = this.safeNumber2 (stopLoss, 'triggerPrice', 'price');
@@ -920,12 +966,12 @@ export default class zeta extends Exchange {
      * @see https://zetaapi.cloud/docs/api#trading
      * @param {string} id order id
      * @param {string} symbol unified symbol of the market the order is in
-     * @param {string} [type] not used
+     * @param {string} [type] 'limit' together with params.triggerPrice says the order is a stop-limit order, not used otherwise
      * @param {string} [side] not used
      * @param {float} [amount] not used
-     * @param {float} [price] the new price of the order
+     * @param {float} [price] the new price of the order; of a stop-limit order the new price of its limit order (with type 'limit' and no params.triggerPrice the order is looked up first to tell, and an order that is not found raises OrderNotFound with nothing changed)
      * @param {object} [params] extra parameters specific to the exchange API endpoint
-     * @param {float} [params.triggerPrice] the new price of a stop order
+     * @param {float} [params.triggerPrice] the new price of a stop order, or the new trigger price of a stop-limit order
      * @param {object} [params.stopLoss] *stopLoss object in params* containing the new triggerPrice
      * @param {object} [params.takeProfit] *takeProfit object in params* containing the new triggerPrice
      * @param {string} [params.accountId] the Zeta account id
@@ -943,11 +989,50 @@ export default class zeta extends Exchange {
         const query: Dict = this.omit (params, [ 'accountId', 'triggerPrice', 'stopPrice', 'stopLoss', 'takeProfit' ]);
         const request: Dict = {
             'id': accountId,
-            'ticket': id,
+            'ticket': id.toString (),
         };
         let newPrice = price;
+        let limitPrice: Num = undefined;
         if (triggerPrice !== undefined) {
             newPrice = triggerPrice;
+            if ((type === 'limit') && (price !== undefined)) {
+                // a stop-limit order: price is the price of its limit order
+                limitPrice = price;
+            }
+        } else if ((type === 'limit') && (price !== undefined)) {
+            // the API calls the trigger of a stop-limit order its price: the order is looked up, so a
+            // new limit price never moves the trigger. Only an order that was seen gets a price: one
+            // placed a moment ago shows within about two seconds, so the list is read again for three
+            const wanted = id.toString ();
+            let seen = false;
+            let isStopLimit = false;
+            let attempts = 0;
+            while (!seen && (attempts < 5)) {
+                if (attempts > 0) {
+                    await this.sleep (750);
+                }
+                attempts = attempts + 1;
+                const pending = await this.fetchOpenOrders (market['symbol'], undefined, undefined, { 'accountId': accountId });
+                for (let i = 0; i < pending.length; i++) {
+                    const pendingOrder: Dict = pending[i];
+                    if (this.safeString (pendingOrder, 'id') === wanted) {
+                        seen = true;
+                        const pendingInfo = this.safeDict (pendingOrder, 'info', {});
+                        const pendingType = this.safeString (pendingInfo, 'type', '');
+                        isStopLimit = (pendingType.indexOf ('stop_limit') >= 0);
+                    }
+                }
+            }
+            if (!seen) {
+                throw new OrderNotFound (this.id + ' editOrder() did not find the pending order ' + wanted + ' on ' + market['symbol'] + ' and changed nothing. To change a stop-limit order without this lookup pass params["triggerPrice"] together with the price');
+            }
+            if (isStopLimit) {
+                limitPrice = price;
+                newPrice = undefined;
+            }
+        }
+        if (limitPrice !== undefined) {
+            request['stopLimitPrice'] = this.parseToNumeric (this.priceToPrecision (market['symbol'], limitPrice));
         }
         if (newPrice !== undefined) {
             request['price'] = this.parseToNumeric (this.priceToPrecision (market['symbol'], newPrice));
@@ -964,6 +1049,13 @@ export default class zeta extends Exchange {
         // the answer is the record of the change, the order itself is still pending
         const order = this.parseOrder (this.extend ({ 'order': id }, response), market);
         order['status'] = 'open';
+        if (limitPrice !== undefined) {
+            // the record of a change carries no order type and calls the trigger its price
+            order['type'] = 'limit';
+            order['price'] = this.safeNumber (request, 'stopLimitPrice');
+            order['triggerPrice'] = this.safeNumber (request, 'price');
+            order['stopPrice'] = this.safeNumber (request, 'price');
+        }
         return order;
     }
 
@@ -1162,6 +1254,199 @@ export default class zeta extends Exchange {
         }, this.market (firstSymbol));
     }
 
+    /**
+     * @method
+     * @name zeta#fetchCanceledAndClosedOrders
+     * @description fetches the finished orders of the account: filled, cancelled, expired and rejected ones, oldest first by the time they were finished (lastUpdateTimestamp). On a MetaTrader 4 account a trade and its order are one record, which is listed once the trade is closed
+     * @see https://zetaapi.cloud/docs/api#account-data
+     * @param {string} [symbol] unified market symbol
+     * @param {int} [since] the earliest time in ms an order was finished, the last 7 days without it; 90 days from since at most
+     * @param {int} [limit] the maximum number of order structures to retrieve
+     * @param {object} [params] extra parameters specific to the exchange API endpoint
+     * @param {int} [params.until] the latest time in ms an order was finished
+     * @param {string} [params.position] only the orders of this position (its ticket), over any time
+     * @param {string} [params.accountId] the Zeta account id
+     * @returns {Order[]} a list of [order structures]{@link https://docs.ccxt.com/#/?id=order-structure}
+     */
+    override async fetchCanceledAndClosedOrders (symbol: Str = undefined, since: Int = undefined, limit: Int = undefined, params: Dict = {}): Promise<Order[]> {
+        if (this.markets === undefined) {
+            await this.loadMarkets ();
+        }
+        let market: Market = undefined;
+        if (symbol !== undefined) {
+            market = this.market (symbol);
+        }
+        const accountId = await this.getAccountId (params);
+        const until = this.safeInteger (params, 'until');
+        const query: Dict = this.omit (params, [ 'accountId', 'until' ]);
+        // the API cuts a range to its newest rows before any filter, so the most rows are asked for
+        // and symbol, since and limit are applied here
+        const request: Dict = {
+            'id': accountId,
+            'limit': 1000,
+        };
+        let rangeEnd = until;
+        if (since !== undefined) {
+            request['from'] = this.iso8601 (since);
+            // one request covers 90 days at most
+            const longestEnd = (this.sum (since, 7776000000) as number) - 60000;
+            if ((rangeEnd === undefined) && (longestEnd < this.milliseconds ())) {
+                rangeEnd = longestEnd;
+            }
+        }
+        if (rangeEnd !== undefined) {
+            request['to'] = this.iso8601 (rangeEnd);
+        }
+        const response = await this.privateGetV1AccountsIdHistoryOrders (this.extend (request, query));
+        //
+        //     {
+        //         "data": [
+        //             {
+        //                 "ticket": 3603602200,
+        //                 "positionId": 3603602200,
+        //                 "positionById": 0,
+        //                 "symbol": "BTCUSD",
+        //                 "brokerSymbol": "BTCUSDm",
+        //                 "type": "buy",
+        //                 "state": "filled",
+        //                 "volume": 0.01,
+        //                 "filledVolume": 0.01,
+        //                 "price": null,
+        //                 "stopLimitPrice": null,
+        //                 "sl": 46740.55,
+        //                 "tp": null,
+        //                 "createdAt": "2027-01-02T09:05:44.000Z",
+        //                 "doneAt": "2027-01-02T09:05:44.120Z",
+        //                 "expiration": null,
+        //                 "reason": "expert",
+        //                 "comment": "",
+        //                 "magic": "5611857469292781570"
+        //             }
+        //         ],
+        //         "truncated": false
+        //     }
+        //
+        let data: List = this.safeList (response, 'data', []);
+        // a range with more rows answers its newest ones: page back to since. Several orders can end
+        // in the same second, so the next page ends at the earliest time itself and rows seen are dropped
+        const seen: Dict = {};
+        for (let i = 0; i < data.length; i++) {
+            const seenTicket = this.safeString (data[i], 'ticket', '') as string;
+            seen[seenTicket] = true;
+        }
+        let truncated = this.safeBool (response, 'truncated', false);
+        let pages = 0;
+        while (truncated && (since !== undefined) && (pages < 20)) {
+            pages = pages + 1;
+            const earliest = this.parse8601 (this.safeString (this.safeDict (data, 0, {}), 'doneAt'));
+            if ((earliest === undefined) || (earliest <= since)) {
+                break;
+            }
+            request['to'] = this.iso8601 (earliest);
+            const older = await this.privateGetV1AccountsIdHistoryOrders (this.extend (request, query));
+            const olderData: List = this.safeList (older, 'data', []);
+            const fresh: List = [];
+            for (let i = 0; i < olderData.length; i++) {
+                const olderTicket = this.safeString (olderData[i], 'ticket', '') as string;
+                if (!(olderTicket in seen)) {
+                    seen[olderTicket] = true;
+                    fresh.push (olderData[i]);
+                }
+            }
+            const freshLength = fresh.length;
+            if (freshLength === 0) {
+                break;
+            }
+            data = this.arrayConcat (fresh, data);
+            truncated = this.safeBool (older, 'truncated', false);
+        }
+        // the period is the time an order was finished and the API has applied it: since is not applied
+        // again here, where it would compare the time the order was placed
+        const orders = this.sortBy (this.parseOrders (data, market), 'lastUpdateTimestamp');
+        return this.filterByLimit (orders, limit, 'lastUpdateTimestamp', since !== undefined) as Order[];
+    }
+
+    /**
+     * @method
+     * @name zeta#fetchClosedOrders
+     * @description fetches the filled orders of the account. On a MetaTrader 4 account a trade and its order are one record, which is listed once the trade is closed
+     * @see https://zetaapi.cloud/docs/api#account-data
+     * @param {string} [symbol] unified market symbol
+     * @param {int} [since] the earliest time in ms an order was filled, the last 7 days without it; 90 days from since at most
+     * @param {int} [limit] the maximum number of order structures to retrieve
+     * @param {object} [params] extra parameters specific to the exchange API endpoint
+     * @param {int} [params.until] the latest time in ms an order was filled
+     * @param {string} [params.accountId] the Zeta account id
+     * @returns {Order[]} a list of [order structures]{@link https://docs.ccxt.com/#/?id=order-structure}
+     */
+    override async fetchClosedOrders (symbol: Str = undefined, since: Int = undefined, limit: Int = undefined, params: Dict = {}): Promise<Order[]> {
+        const orders = await this.fetchCanceledAndClosedOrders (symbol, since, undefined, params);
+        const closed = this.filterBy (orders, 'status', 'closed') as Order[];
+        return this.filterByLimit (closed, limit, 'lastUpdateTimestamp', since !== undefined) as Order[];
+    }
+
+    /**
+     * @method
+     * @name zeta#fetchCanceledOrders
+     * @description fetches the orders of the account that ended without a fill: cancelled, expired or rejected
+     * @see https://zetaapi.cloud/docs/api#account-data
+     * @param {string} [symbol] unified market symbol
+     * @param {int} [since] the earliest time in ms an order ended, the last 7 days without it; 90 days from since at most
+     * @param {int} [limit] the maximum number of order structures to retrieve
+     * @param {object} [params] extra parameters specific to the exchange API endpoint
+     * @param {int} [params.until] the latest time in ms an order ended
+     * @param {string} [params.accountId] the Zeta account id
+     * @returns {Order[]} a list of [order structures]{@link https://docs.ccxt.com/#/?id=order-structure}
+     */
+    override async fetchCanceledOrders (symbol: Str = undefined, since: Int = undefined, limit: Int = undefined, params: Dict = {}): Promise<Order[]> {
+        const orders = await this.fetchCanceledAndClosedOrders (symbol, since, undefined, params);
+        const ended: Order[] = [];
+        for (let i = 0; i < orders.length; i++) {
+            const status = this.safeString (orders[i], 'status');
+            if ((status === 'canceled') || (status === 'expired') || (status === 'rejected')) {
+                ended.push (orders[i]);
+            }
+        }
+        return this.filterByLimit (ended, limit, 'lastUpdateTimestamp', since !== undefined) as Order[];
+    }
+
+    /**
+     * @method
+     * @name zeta#fetchTime
+     * @description fetches the current time in ms, as Zeta and the trade server of the account's broker see it
+     * @see https://zetaapi.cloud/docs/api#account-data
+     * @param {object} [params] extra parameters specific to the exchange API endpoint
+     * @param {string} [params.accountId] the Zeta account id
+     * @returns {int} the current integer timestamp in milliseconds
+     */
+    override async fetchTime (params: Dict = {}): Promise<Int> {
+        const accountId = await this.getAccountId (params);
+        const request: Dict = {
+            'id': accountId,
+        };
+        const response = await this.privateGetV1AccountsIdServerTime (this.extend (request, this.omit (params, 'accountId')));
+        //
+        //     { "time": "2027-01-02T09:05:36.735Z", "brokerTime": "2027-01-02 09:05:36.735", "offsetSeconds": 0 }
+        //
+        return this.parse8601 (this.safeString (response, 'time'));
+    }
+
+    parseHistoryOrderState (state: Str): Str {
+        const states: Dict = {
+            'filled': 'closed',
+            'partial': 'canceled', // ended with a part filled: filled says how much
+            'canceled': 'canceled',
+            'expired': 'expired',
+            'rejected': 'rejected',
+            'started': 'open',
+            'placed': 'open',
+            'request_add': 'open',
+            'request_modify': 'open',
+            'request_cancel': 'open',
+        };
+        return this.safeString (states, state);
+    }
+
     parseOrderStatus (status: Str, action: Str = undefined): Str {
         if ((status === 'done') && (action !== undefined)) {
             // 'done' is the outcome of a change or of a cancel, not of a fill
@@ -1226,8 +1511,36 @@ export default class zeta extends Exchange {
         //         "expiration": null
         //     }
         //
+        // a finished order (fetchClosedOrders, fetchCanceledOrders, fetchCanceledAndClosedOrders)
+        //
+        //     {
+        //         "ticket": 3603602200,
+        //         "positionId": 3603602200,
+        //         "positionById": 0,
+        //         "symbol": "BTCUSD",
+        //         "type": "buy_stop_limit",
+        //         "state": "filled",
+        //         "volume": 0.01,
+        //         "filledVolume": 0.01,
+        //         "price": 56318.14,
+        //         "stopLimitPrice": 55848.82,
+        //         "sl": null,
+        //         "tp": null,
+        //         "createdAt": "2027-01-02T09:05:44.000Z",
+        //         "doneAt": "2027-01-02T09:05:44.120Z",
+        //         "expiration": null,
+        //         "reason": "expert"
+        //     }
+        //
         const marketId = this.safeString (order, 'symbol');
-        const marketResolved: Market = this.safeMarket (marketId, market);
+        const state = this.safeString (order, 'state');
+        let marketResolved: Market = undefined;
+        if (state === undefined) {
+            marketResolved = this.safeMarket (marketId, market);
+        } else {
+            // history can hold a symbol the broker no longer lists: it keeps its own name
+            marketResolved = this.safeMarket (marketId);
+        }
         const ticket = this.safeString (order, 'ticket');
         const rawType = this.safeString (order, 'type', '');
         let side = this.safeString (order, 'side');
@@ -1239,29 +1552,42 @@ export default class zeta extends Exchange {
         let filled: Str = undefined;
         let timeInForce: Str = undefined;
         if (ticket !== undefined) {
-            // buy_limit, sell_limit, buy_stop, sell_stop, buy_stop_limit, sell_stop_limit
+            // buy, sell, buy_limit, sell_limit, buy_stop, sell_stop, buy_stop_limit, sell_stop_limit, close_by
             const parts = rawType.split ('_');
-            side = this.safeString (parts, 0);
+            const first = this.safeString (parts, 0);
+            side = undefined;
+            if ((first === 'buy') || (first === 'sell')) {
+                side = first;
+            }
             const last = this.safeString (parts, parts.length - 1);
             type = (last === 'limit') ? 'limit' : 'market';
             if (rawType.indexOf ('stop') >= 0) {
                 triggerPrice = price;
-                if (type === 'market') {
-                    price = undefined;
-                }
+                // a stop-limit order: price is the trigger, stopLimitPrice the price of its limit order
+                price = (type === 'limit') ? this.safeString (order, 'stopLimitPrice') : undefined;
             }
-            status = 'open';
             id = ticket;
-            filled = '0';
             timeInForce = 'GTC';
             if (this.safeString (order, 'expiration') !== undefined) {
                 timeInForce = 'GTD';
+            }
+            if (state === undefined) {
+                status = 'open';
+                filled = '0';
+            } else {
+                // a finished order (history)
+                status = this.parseHistoryOrderState (state);
+                filled = this.safeString (order, 'filledVolume');
             }
         } else {
             if (rawType === 'stop') {
                 type = 'market';
                 triggerPrice = price;
                 price = undefined;
+            } else if (rawType === 'stop_limit') {
+                type = 'limit';
+                triggerPrice = price;
+                price = this.safeString (order, 'stopLimitPrice');
             }
             status = this.parseOrderStatus (this.safeString (order, 'status'), this.safeString (order, 'action'));
             // the MetaTrader ticket when there is one, the number open orders and trades carry
@@ -1279,7 +1605,7 @@ export default class zeta extends Exchange {
             'timestamp': timestamp,
             'datetime': this.iso8601 (timestamp),
             'lastTradeTimestamp': undefined,
-            'lastUpdateTimestamp': this.parse8601 (this.safeString (order, 'updatedAt')),
+            'lastUpdateTimestamp': this.parse8601 (this.safeString2 (order, 'updatedAt', 'doneAt')),
             'symbol': marketResolved['symbol'],
             'type': type,
             'timeInForce': timeInForce,
@@ -1374,18 +1700,38 @@ export default class zeta extends Exchange {
         //
         let data: List = this.safeList (response, 'data', []);
         // a range with more rows answers its newest ones: page back to since
+        // several deals can be made in the same second, so the next page ends at the earliest time
+        // itself and rows seen are dropped. On MetaTrader 4 the opening and the closing row of a trade
+        // carry the same ticket
+        const seenDeals: Dict = {};
+        for (let i = 0; i < data.length; i++) {
+            const seenKey = this.safeString (data[i], 'ticket', '') + ':' + this.safeString (data[i], 'entry', '');
+            seenDeals[seenKey] = true;
+        }
         let truncated = this.safeBool (response, 'truncated', false);
         let pages = 0;
         while (truncated && (since !== undefined) && (pages < 20)) {
             pages = pages + 1;
             const earliest = this.parse8601 (this.safeString (this.safeDict (data, 0, {}), 'time'));
-            if (earliest === undefined) {
+            if ((earliest === undefined) || (earliest <= since)) {
                 break;
             }
-            request['to'] = this.iso8601 ((this.sum (earliest, -1) as number));
+            request['to'] = this.iso8601 (earliest);
             const older = await this.privateGetV1AccountsIdHistoryDeals (this.extend (request, query));
             const olderData: List = this.safeList (older, 'data', []);
-            data = this.arrayConcat (olderData, data);
+            const freshDeals: List = [];
+            for (let i = 0; i < olderData.length; i++) {
+                const olderKey = this.safeString (olderData[i], 'ticket', '') + ':' + this.safeString (olderData[i], 'entry', '');
+                if (!(olderKey in seenDeals)) {
+                    seenDeals[olderKey] = true;
+                    freshDeals.push (olderData[i]);
+                }
+            }
+            const freshDealsLength = freshDeals.length;
+            if (freshDealsLength === 0) {
+                break;
+            }
+            data = this.arrayConcat (freshDeals, data);
             truncated = this.safeBool (older, 'truncated', false);
         }
         const deals: List = [];

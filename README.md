@@ -513,8 +513,10 @@ await exchange.closePosition('EUR/USD:USD');
   is the market id and works wherever a symbol does.
 - **Amounts are lots.** `contractSize` is the size of one lot (100000 for EURUSD).
 - **Covered:** `fetchMarkets`, `fetchTicker(s)`, `fetchBidsAsks`, `fetchOHLCV`, `fetchBalance`,
-  `fetchLeverage`, `createOrder` (market, limit, and stop with `triggerPrice`), `editOrder`,
-  `cancelOrder`, `cancelAllOrders`, `fetchOpenOrders`, `fetchOrder`, `fetchMyTrades`,
+  `fetchLeverage`, `fetchTime`, `createOrder` (market, limit, stop = market with `triggerPrice`,
+  stop-limit = limit with `triggerPrice`, MT5 accounts), `editOrder`, `cancelOrder`,
+  `cancelAllOrders`, `fetchOpenOrders`, `fetchOrder`, `fetchClosedOrders`, `fetchCanceledOrders`,
+  `fetchCanceledAndClosedOrders`, `fetchMyTrades`,
   `fetchPositions`, `fetchPosition`, `closePosition`, `closeAllPositions`, `fetchAccounts`.
   MetaTrader has no order book, no public trade list and no last-trade price, so those are not there
   (`exchange.has` says so) and a ticker carries `bid` and `ask`.
@@ -522,8 +524,18 @@ await exchange.closePosition('EUR/USD:USD');
 - **Orders are safe to retry:** each one carries an idempotency key; pass your own as
   `params.idempotencyKey` and send an interrupted order again with the same key.
 - **Not in CCXT, added here:** `addAccount(login, password, server, platform)`,
-  `waitUntilConnected()`, `setPositionStops(ticket, stopLoss, takeProfit)`. Stop-limit orders,
-  trailing stops, close-by, margin and history orders are on the native client (`zeta.account(id)`).
+  `waitUntilConnected()`, `setPositionStops(ticket, stopLoss, takeProfit)`.
+- **Finished orders** are listed by the time they ended. On an MT4 account a trade and its order are one
+  record, so a filled order shows once its trade is closed. `editOrder` on a limit order first looks
+  the order up, so a new limit price never moves the trigger of a stop-limit order; an order it cannot
+  find within about three seconds raises `OrderNotFound` and nothing is changed.
+- **Candles** come in all 21 MetaTrader timeframes (`1m 2m 3m 4m 5m 6m 10m 12m 15m 20m 30m 1h 2h 3h 4h
+  6h 8h 12h 1d 1w 1M`), on MT4 accounts too.
+- **Everything else is one line away the CCXT way:** trailing stops, close-by and the margin estimate
+  have no unified CCXT call, so use the endpoint methods, for example
+  `exchange.privateGetV1AccountsIdMargin({ id, symbol: 'EURUSD', side: 'buy', volume: 0.1 })` or
+  `exchange.privatePutV1AccountsIdPositionsTicketTrailingStop({ ... })`, or `zeta.account(id)` of the
+  native client in the same package.
 - **Bots that find an exchange by name:** call `register()` from `zetaapi-sdk/ccxt` once and
   `new ccxt.zeta(...)` and `ccxt.exchanges.includes('zeta')` work.
 

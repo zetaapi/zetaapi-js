@@ -719,7 +719,6 @@ describe('release 0.2.0', () => {
   it('SDK_VERSION is the version in package.json', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
     expect(SDK_VERSION).toBe(pkg.version);
-    expect(SDK_VERSION).toBe('0.2.0');
   });
 
   it('closeAllPositions waits at least 100 s for the answer, other calls the configured time', async () => {
